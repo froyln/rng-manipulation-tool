@@ -1,6 +1,6 @@
 # World RNG Finder interface design
 
-Design specification, 2026-11-12. The Iced frontend is now implemented; see [implementation and verification](IMPLEMENTATION.md). The Tkinter fallback remains available. Screens use illustrative inputs and empty results; they do not report a calculated candidate.
+Design specification, 2026-11-12. The Iced frontend is now implemented; see [implementation and verification](IMPLEMENTATION.md). The Rust desktop is now the only GUI. Screens use illustrative inputs and empty results; they do not report a calculated candidate.
 
 ## Direction and visual system
 
@@ -94,11 +94,11 @@ Tab sequence: mode selector → shared fields → visible mode fields → Advanc
 
 Reviewed against the requested brief: all four modes and legacy trace options accounted for; shared inputs remove duplication; advanced fields retain exact backend meaning; results prioritize placement and construction. Removed decorative map/rate ideas because no reliable data currently supports them. Applied the subject-specific palette/type/layout and review principles from the reviewed [frontend-design guidance](https://raw.githubusercontent.com/anthropics/skills/main/skills/frontend-design/SKILL.md), adapted to desktop rather than web hero layouts.
 
-Implementation references: `tools/rng_finder/gui.py`, `backend.py`, `desktop_worker.py` and `desktop/src/{main,worker,focus}.rs`. [Validation limits](../VALIDATION.md) distinguish inspected algorithms, prepared-world evidence and unverified survival/rate claims.
+Implementation references: `tools/rng_finder/backend.py`, `desktop_worker.py` and `desktop/src/{main,worker,focus}.rs`. [Validation limits](../VALIDATION.md) distinguish inspected algorithms, prepared-world evidence and unverified survival/rate claims.
 
 Migration acceptance checklist (implementation results are recorded separately):
 
-1. Prove Iced rendering, native file dialogs, fonts, DPI and a cancellable background task on the target desktop. Retain Tkinter until parity passes.
+1. Prove Iced rendering, native file dialogs, fonts, DPI and a cancellable background task on the target desktop.
 2. Extract the smallest headless Python worker boundary reusing existing calculation/export/terrain code; structured request/result/progress/error messages and process cancellation. No NBT or terrain rewrite.
 3. Implement the layouts and all modes with input snapshots, validation and native export parity. Compare blocks, tile entities, origins and cleanup subregions against the accepted detector/roof baseline.
 4. Review actual application screenshots at wide/compact sizes and 100/150/200% text scaling. Exercise focus, errors, cancel during terrain/cleanup, Next failure and export failure. Static mockup review does not pass this gate.

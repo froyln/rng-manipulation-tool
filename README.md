@@ -7,7 +7,7 @@ The current Pigman template omits accidentally captured trees/plants and the obs
 ## Requirements
 
 - Rust/Cargo to build the calculator.
-- Python 3.11 or later for the headless assembly/terrain worker; no pip packages required. Tkinter is needed only for the retained legacy interface.
+- Python 3.11 or later for the headless assembly/terrain worker; no pip packages required.
 - Linux desktop with a file-dialog portal or Zenity fallback for the Rust UI; other platforms are not yet verified.
 - A JDK (`java` and `javac`) and a locally prepared **MCP stable-39, Minecraft 1.12.2 deobfuscated runtime** with its dependencies for desktop terrain scanning and native palette conversion. Java 8 was used for gameplay tests. Minecraft binaries and decompiled game code are not included.
 
@@ -27,7 +27,7 @@ The Rust desktop has six tabs. Mob, Fortune, Iron and Gold share world and serve
 
 Use Ctrl+Enter to search, Escape to cancel and Ctrl+S to export. Tab/Shift+Tab moves focus; Enter/Space activates buttons and Left/Right changes focused tabs or choices. Review coordinates, build requirements and the complete plan before export. Existing files are never overwritten. [Earlier interface preview and verification](docs/interface/IMPLEMENTATION.md).
 
-The Tkinter fallback remains available with `python3 tools/rng_finder/gui.py` (including its existing `--world SAVE` argument). It may need your operating system's Python Tk package (`python3-tk` on Debian/Ubuntu). The Rust UI selects saved worlds in Gold. Python and Java remain required: this is not a Python-free distribution.
+The Rust desktop starts `desktop_worker.py` with `python3` for searches, terrain checks and exports. The former Tkinter interface has been removed. Select a saved world through the Rust desktop.
 
 Configure the deobfuscated runtime before searching in either GUI. By default the scanner looks under `$GRADLE_USER_HOME/caches` (or `~/.gradle/caches`) for:
 

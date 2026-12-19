@@ -1,6 +1,6 @@
 # Rust desktop migration record
 
-2026-11-12. The Iced desktop is implemented with the requested top tabs and dark purple theme. [Launch instructions](../../README.md#build-and-launch). The original Tkinter frontend remains a fallback while the user evaluates the replacement. No live game world was changed during the migration.
+2026-11-12. The Iced desktop is implemented with the requested top tabs and dark purple theme. [Launch instructions](../../README.md#build-and-launch). The original Tkinter frontend has since been removed. No live game world was changed during the migration.
 
 ## Delivered behavior
 
@@ -13,7 +13,7 @@
 - Native folder dialogs; exclusive output creation and rollback of files created by a failed export. No overwrite or automatic save repair.
 - Explicit keyboard focus rings for controls lacking built-in Iced focus, Tab/Shift+Tab, Enter/Space, directional mode/choice selection, Ctrl+Enter, Escape and Ctrl+S.
 
-The frontend uses Iced 0.14.0 with its software renderer and RFD 0.17.2. The separate Cargo crate keeps the existing RNG CLI free of GUI dependencies. Python calculation/assembly entry points moved from `gui.py` to `backend.py`; Tkinter and `desktop_worker.py` call that same implementation. The worker adapts the legacy generated plan into structured coordinate/requirement fields; the Rust view never parses display labels. This adapter deliberately omits unrecognized coordinates rather than inventing them.
+The frontend uses Iced 0.14.0 with its software renderer and RFD 0.17.2. The separate Cargo crate keeps the existing RNG CLI free of GUI dependencies. Python calculation/assembly entry points moved from `gui.py` to `backend.py`; `desktop_worker.py` calls that implementation. The worker adapts the legacy generated plan into structured coordinate/requirement fields; the Rust view never parses display labels. This adapter deliberately omits unrecognized coordinates rather than inventing them.
 
 ## Checks and observed results
 
@@ -37,7 +37,7 @@ The research workspace retains private test logs and candidate artifacts; they a
 
 ## Limits and retained fallback
 
-Python 3, Java and the existing MCP/runtime dependencies remain required. Linux file dialogs use the desktop portal or Zenity fallback. Packaging, Windows/macOS, screen-reader integration, physical multi-monitor DPI transitions and long-duration desktop soak tests are not established by these checks. X11 render checks do not establish complete Wayland compatibility. The legacy Tkinter launcher retains `--world SAVE`; the Rust frontend selects saved worlds in Gold instead.
+Python 3, Java and the existing MCP/runtime dependencies remain required. Linux file dialogs use the desktop portal or Zenity fallback. Packaging, Windows/macOS, screen-reader integration, physical multi-monitor DPI transitions and long-duration desktop soak tests are not established by these checks. X11 render checks do not establish complete Wayland compatibility. Select saved worlds in the Rust desktop through Gold.
 
 A numerical result, a terrain scan and a successful export do not establish survival construction, rates, modded-server compatibility or new RNG mechanisms. Existing detector, roof and Gold evidence limits still apply. There was no new gameplay test, live-world write or upstream edit during the migration.
 
@@ -58,7 +58,7 @@ Observed in isolated Sway:
 
 Fresh checks passed: 19 core Rust tests, 6 desktop tests (4 existing plus 2 focus tests), 6 worker tests, optimized locked desktop build, agent setup, shared detector, six-species/native roof, combined native, cleanup, next candidates, real vertical terrain (four cases), terrain scanner, portal success selection and portal water scripts. `check_frontend_parity.py` adds five actual calculated full decoded-NBT/plan comparisons for Mob/Fortune/Iron/scheduled Gold/exact Gold through Tk's shared calculation entry points and JSON worker. Terrain is explicitly stubbed in that parity check; independent native and cleanup decoding fixtures remain separate checks. This is not exhaustive setting/UI/cleanup parity.
 
-Tkinter is retained. Both frontends expose the mode settings, but Rust still lacks the legacy `--world SAVE` launcher option. Retirement remains blocked by incomplete desktop acceptance and exhaustive setting/cleanup UI parity. The legacy upstream-JAR launch convenience is also not supplied by Rust. Python/Java/MCP remain intentional dependencies; packaging is deferred.
+The Rust desktop does not support the old `--world SAVE` launcher option. Removing Tkinter does not establish exhaustive settings or cleanup parity. The legacy upstream-JAR launch convenience is also not supplied by Rust. Python/Java/MCP remain intentional dependencies; packaging is deferred.
 
 Still unverified: physical 100/150/200% output-scale transitions between mixed-DPI monitors, screen-reader announcements/navigation (no screen-reader runtime tested), a long soak, cleanup-stage cancellation, a completed actual Next location, exhaustive invalid/no-result/export-error paths and all setting/cleanup UI combinations. Windows/macOS remain untested. Reduced-motion logic passes its state regression; perceptual/motion accessibility acceptance is incomplete. Do not retire the fallback or describe desktop acceptance as complete.
 

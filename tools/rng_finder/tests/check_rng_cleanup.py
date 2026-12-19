@@ -9,7 +9,7 @@ import zlib
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from combine import read_nbt,write_nbt
 from rng_cleanup import SavedWorld,cleanup_positions,mark_cleanup,cleanup_litematic
-import backend as gui
+import backend
 
 # Java DataOutput.writeUTF vector: NUL + U+1F600 use modified UTF-8.
 value={'Text':(8,'\0😀')}
@@ -90,8 +90,8 @@ Tick #3; list index 2; chunk (0, -1)
     except ValueError as e:assert 'incomplete' in str(e)
     else:raise AssertionError('Missing chunks silently accepted')
     values=dict(world=str(world),seed='42')
-    with patch.object(gui,'_search_with_terrain',return_value=(write_nbt(root),plan)):
-        result=gui.calculate_portal(values)
+    with patch.object(backend,'_search_with_terrain',return_value=(write_nbt(root),plan)):
+        result=backend.calculate_portal(values)
     assert 'RNG RED REPLACEMENTS: 6 blocks.' in result[1] and 'Regions' in read_nbt(result[0],root_name=None) and len(result)==2
 print('Java NBT encoding, saved-world scope/seed/coverage, red concrete, farm/sign coordinates and desktop wiring verified')
 
@@ -106,19 +106,7 @@ except ValueError as e:assert 'render budget' in str(e)
 else:raise AssertionError('Client region limit was ignored')
 
 # The desktop exporter saves exactly one native file, not farm + cleanup alternatives.
-from types import SimpleNamespace
-import gui as legacy_gui
-with tempfile.TemporaryDirectory(prefix='cleanup-export-') as directory:
-    native=write_nbt({'Regions':(10,{})},root_name='')
-    fake=SimpleNamespace(result=(native,'plan'),root=None,status=SimpleNamespace(set=lambda _:None))
-    with patch.object(legacy_gui.filedialog,'askdirectory',return_value=directory), \
-         patch.object(legacy_gui.messagebox,'showinfo'), patch.object(legacy_gui.messagebox,'showerror') as error:
-        legacy_gui.FinderApp.export(fake)
-        assert (Path(directory)/'rng-combined.litematic').read_bytes()==native
-        assert len(list(Path(directory).glob('*.litematic')))==1
-        legacy_gui.FinderApp.export(fake)
-        assert error.called and (Path(directory)/'rng-combined.litematic').read_bytes()==native
-print('Desktop saves exactly one native file and preserves existing exports')
+# See DesktopWorkerTests.test_all_modes_reuse_exact_bytes for the worker export checks.
 
 # Lava sources beyond the modeled prefix must also be replaced to stop refilling.
 import rng_cleanup

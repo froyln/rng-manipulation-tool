@@ -1,4 +1,4 @@
-"""Headless calculation and assembly shared by both desktop frontends."""
+"""Headless calculation and assembly for the Rust desktop worker."""
 import os
 import re
 import subprocess

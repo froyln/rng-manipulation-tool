@@ -1,4 +1,4 @@
-"""Compare actual calculated artifacts at the Tk/JSON boundary, without terrain.
+"""Compare actual calculated artifacts at the backend/JSON worker boundary, without terrain.
 
 Terrain is stubbed here for deterministic, bounded ordering. This is neither a
 desktop interaction test nor evidence of gameplay. Native palette/cleanup
@@ -15,7 +15,6 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import backend
 import desktop_worker as worker
-import gui
 
 common = dict(seed='12345', x='0', z='0', radius='25', view='10',
               mob='witch', bound='64', players_min='1', players_max='1',
@@ -31,9 +30,8 @@ with tempfile.TemporaryDirectory(prefix='rng-frontend-parity-') as temp, \
      patch.object(backend, 'scan_terrain', return_value=(True, 'Parity fixture: terrain omitted.')):
     for case, (mode, name, overrides) in enumerate(cases):
         values = dict(common, **overrides)
-        assert getattr(gui, name) is getattr(backend, name)
         with contextlib.redirect_stdout(io.StringIO()):
-            expected, plan = getattr(gui, name)(values)
+            expected, plan = getattr(backend, name)(values)
             output = Path(temp) / str(case)
             with patch.object(worker, 'emit'):
                 result = worker.run(dict(action='search', mode=mode, values=values, output=str(output)))

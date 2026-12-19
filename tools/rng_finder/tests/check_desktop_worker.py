@@ -46,9 +46,12 @@ class DesktopWorkerTests(unittest.TestCase):
                 self.assertEqual(result['coordinates'][1]['xyz'],['-1.5','70','2.5'])
                 self.assertEqual(result['region'],['-1','2'])
                 worker.export_files(source,destination)
+                self.assertEqual({p.name for p in destination.iterdir()}, {'rng-combined.litematic', backend.PLAN_NAME})
                 self.assertEqual((destination/'rng-combined.litematic').read_bytes(),data)
                 self.assertEqual((destination/backend.PLAN_NAME).read_text(),plan)
+                (source/'rng-combined.litematic').write_bytes(b'changed')
                 with self.assertRaises(FileExistsError):worker.export_files(source,destination)
+                self.assertEqual((destination/backend.PLAN_NAME).read_text(),plan)
                 self.assertEqual((destination/'rng-combined.litematic').read_bytes(),data)
 
     def test_mob_clearance_limit_and_export_requirement(self):
