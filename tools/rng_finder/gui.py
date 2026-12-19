@@ -48,7 +48,7 @@ class FinderApp:
             var = tk.StringVar(value=default)
             self.values[key] = var
             if key == 'mob':
-                widget = ttk.Combobox(frame, textvariable=var, state='readonly', values=('witch', 'creeper', 'skeleton', 'zombie', 'spider', 'enderman'))
+                widget = ttk.Combobox(frame, textvariable=var, state='readonly', values=('witch', 'creeper', 'skeleton', 'zombie', 'spider', 'enderman', 'slime'))
             else:
                 widget = ttk.Entry(frame, textvariable=var)
             self.input_widgets[key] = widget

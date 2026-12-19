@@ -1,0 +1,9 @@
+{
+  "schema": "mwr-arithmetic-v1",
+  "mode": "arithmetic",
+  "profile": "standalone-local-build-v1",
+  "limits": {"max_raw_draws": 1000},
+  "events": [
+    {"id": "jdk-zero", "owner": "world", "type": "next_int_unbounded", "entry_state": "25214903917"}
+  ]
+}

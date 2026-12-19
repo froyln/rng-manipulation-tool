@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import backend as gui
-gui.scan_terrain = lambda *_: (True, 'Terrain scan stubbed for next-match ordering checks.')
+gui.scan_terrain = lambda *_, **kwargs: (True, 'Terrain scan stubbed for next-match ordering checks.')
 
 cases = [
     (gui.calculate, dict(seed='12345', mob='witch', x='0', z='0', radius='25', bound='16', view='10', players_min='1', players_max='1')),

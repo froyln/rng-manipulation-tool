@@ -6,9 +6,9 @@ import backend as gui
 
 cases = [
     (gui.calculate_fortune, dict(seed='12345', ore='diamond', level='3', target='4', x='0', z='0', radius='25', advances='0', view='10'), 'Mansion region: 0, -1', '+64'),
-    (gui.calculate_golem, dict(seed='12345', x='0', z='0', radius='128', view='10'), 'Mansion region: 0, -5', '+64'),
+    (gui.calculate_golem, dict(seed='12345', x='0', z='0', radius='128', view='10'), 'Mansion region: -18, 40', '+32'),
     (gui.calculate_portal, dict(seed='12345', difficulty='3', x='0', z='0', radius='25', advances='0', view='10'), 'Mansion region: 6, 7', '+32'),
-    (gui.calculate_golem, dict(seed='7480190280633614536', x='0', z='0', radius='128', view='10'), 'Mansion region: -66, -25', '+64'),
+    (gui.calculate_golem, dict(seed='7480190280633614536', x='0', z='0', radius='128', view='10'), 'Mansion region: -33, 8', '+32'),
 ]
 
 for calculate, values, region, shift in cases:

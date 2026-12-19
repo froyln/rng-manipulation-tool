@@ -9,13 +9,13 @@ from combine import placement, read_nbt
 
 cases = [
     (gui.calculate_fortune, dict(seed='12345', ore='diamond', level='3', target='4', x='0', z='0', radius='25', advances='0', view='10')),
-    (gui.calculate_golem, dict(seed='12345', x='0', z='0', radius='5', view='10')),
+    (gui.calculate_golem, dict(seed='12345', x='0', z='0', radius='128', view='10')),
     (gui.calculate_portal, dict(seed='12345', difficulty='3', x='0', z='0', radius='25', advances='0', view='10')),
 ]
 
 for calculate, values in cases:
     tried = []
-    def scan(_data, plan):
+    def scan(_data, plan, *, generated_only=False):
         y = placement(plan, 'Grid component within combined schematic:')[1]
         tried.append(y)
         return y >= 96, 'Terrain scan stub: lower placement blocked.' if y < 96 else 'Terrain scan stub: clear.'
@@ -24,7 +24,11 @@ for calculate, values in cases:
     assert tried == [64, 96], (calculate.__name__, tried)
     assert 'Terrain candidate index: 0' in plan
     assert 'Vertical placement shift: +32' in plan
-    assert re.search(r'(?:Suggested mining/player position|Suggested player position|Player position): [^\n]*, 98,', plan)
+    expected_y=98 if calculate==gui.calculate_portal else 103
+    assert re.search(r'(?:Suggested mining/player position|Suggested player position|Player position): [^\n]*, '+str(expected_y)+',', plan)
+    if calculate!=gui.calculate_portal:
+        assert re.search(r'Start lever: -?\d+, 104,',plan)
+        assert 'Grid type: bullet hopper' in plan
     root = read_nbt(data)
     if calculate == gui.calculate_golem:
         center = tuple(map(int, re.search(r'Suggested village center: (-?\d+), (-?\d+), (-?\d+)', plan).groups()))

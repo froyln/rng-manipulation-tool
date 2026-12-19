@@ -10,6 +10,7 @@ from terrain_scan import mark_structures, scan as scan_terrain
 TOOL_DIR = Path(__file__).resolve().parent
 BINARY = TOOL_DIR / 'target' / 'release' / ('rng-finder.exe' if os.name == 'nt' else 'rng-finder')
 GRID_NAME = 'xcom-original-grid.schematic'
+BULLET_GRID_NAME = 'bullet-hopper-grid.schematic'
 PORTAL_GRID_NAME = 'tile-tick-grid.schematic'
 PLAN_NAME = 'rng-finder-plan.txt'
 COMBINED_NAME = 'rng-combined.schematic'
@@ -24,7 +25,8 @@ def _shift_plan_y(plan, shift):
                 'Player position:', 'Suggested village center:', 'Modeled first golem spawn block:',
                 'Placement minimum corner', 'Village schematic minimum corner:',
                 'Tile-grid input block:', 'Tile-grid input repeater:',
-                'Autosave detector approximate bounds:')
+                'Autosave detector approximate bounds:', 'Start lever:',
+                'Embedded central circuitry bounds')
     coords = re.compile(r'(-?\d+(?:\.5)?),\s*(-?\d+),\s*(-?\d+(?:\.5)?)')
     lines = []
     for line in plan.splitlines(keepends=True):
@@ -44,12 +46,16 @@ def _shift_plan_y(plan, shift):
     return f'Vertical placement shift: +{shift} blocks from the modeled baseline.\n\n' + ''.join(lines)
 
 
-def _search_with_terrain(values, command, interactive_input, assemble, shifts=(0,)):
-    progress = values.get("_progress", lambda _: None)
+def check_binary():
     if not BINARY.is_file():
         raise RuntimeError('Build the Rust finder first; see the README for the build command.')
-    if any((TOOL_DIR / name).stat().st_mtime > BINARY.stat().st_mtime for name in ('src/main.rs', 'Cargo.toml', 'reference/xcom-shared-detector-grid.schematic', 'reference/command-autosave-detector-1.12.schematic')):
+    if any((TOOL_DIR / name).stat().st_mtime > BINARY.stat().st_mtime for name in ('src/main.rs', 'src/java_random.rs', 'Cargo.toml', 'reference/bullet-hopper-grid.schematic', 'reference/xcom-shared-detector-grid.schematic', 'reference/command-autosave-detector-1.12.schematic')):
         raise RuntimeError('The Rust finder is out of date. Rebuild it using the command in the README.')
+
+
+def _search_with_terrain(values, command, interactive_input, assemble, shifts=(0,), *, generated_only=False):
+    progress = values.get("_progress", lambda _: None)
+    check_binary()
     first = int(values.get('skip', 0))
     rejected = []
     with tempfile.TemporaryDirectory(prefix='rng-finder-') as temp:
@@ -80,7 +86,7 @@ def _search_with_terrain(values, command, interactive_input, assemble, shifts=(0
                         continue
                     raise
                 progress(f"Checking terrain for candidate {candidate_index + 1}…")
-                clear, report = scan_terrain(data, plan)
+                clear, report = scan_terrain(data, plan, generated_only=generated_only)
                 if clear:
                     data = mark_structures(data, report)
                     if rejected:
@@ -98,20 +104,20 @@ def calculate(values):
     def interactive_input(output):
         return '\n'.join([values['seed'], values['mob'], values['x'], values['z'], values['radius'], values['bound'], output, ''])
     def assemble(output, shift):
-        grid = (output / GRID_NAME).read_bytes()
-        plan = (output / PLAN_NAME).read_text(encoding='utf-8').replace(f'Grid schematic: {output / GRID_NAME}', f'Grid schematic: {GRID_NAME}')
+        grid = (output / BULLET_GRID_NAME).read_bytes()
+        plan = (output / PLAN_NAME).read_text(encoding='utf-8').replace(f'Grid schematic: {output / BULLET_GRID_NAME}', f'Grid schematic: {BULLET_GRID_NAME}')
         return combine(grid, plan)
-    return _search_with_terrain(values, command, interactive_input, assemble)
+    return _search_with_terrain(values, command, interactive_input, assemble, generated_only=True)
 
 
 def calculate_fortune(values):
     def command(output, skip):
         return [str(BINARY), '--fortune'] + [values[key] for key in ('seed', 'ore', 'level', 'target', 'x', 'z', 'radius', 'advances', 'view')] + [output, '--skip-candidates', str(skip)]
     def assemble(output, shift):
-        grid = (output / GRID_NAME).read_bytes()
-        plan = (output / PLAN_NAME).read_text(encoding='utf-8').replace(f'Grid schematic: {output / GRID_NAME}', f'Grid schematic: {GRID_NAME}')
+        grid = (output / BULLET_GRID_NAME).read_bytes()
+        plan = (output / PLAN_NAME).read_text(encoding='utf-8').replace(f'Grid schematic: {output / BULLET_GRID_NAME}', f'Grid schematic: {BULLET_GRID_NAME}')
         return combine(grid, _shift_plan_y(plan, shift))
-    return _search_with_terrain(values, command, lambda _: '', assemble, range(0, 161, 32))
+    return _search_with_terrain(values, command, lambda _: '', assemble, range(0, 161, 32), generated_only=True)
 
 
 def calculate_portal(values):
@@ -127,20 +133,24 @@ def calculate_portal(values):
         portal = (output / PORTAL_NAME).read_bytes()
         plan = (output / PLAN_NAME).read_text(encoding='utf-8').replace(f'Grid schematic: {output / grid_name}', f'Grid schematic: {grid_name}').replace(f'Portal-array schematic: {output / PORTAL_NAME}', f'Portal-array schematic: {PORTAL_NAME}').replace(f'Autosave detector schematic: {output / "autosave-detector.schematic"}', 'Autosave detector schematic: autosave-detector.schematic')
         return combine(grid, _shift_plan_y(plan, shift), portal, 'Portal-array schematic:')
-    result = _search_with_terrain(values, command, lambda _: '', assemble, range(0, 129, 32))
+    result = _search_with_terrain(values, command, lambda _: '', assemble, range(0, 129, 32), generated_only=True)
     if values.get('world'):
         from rng_cleanup import mark_cleanup
         values.get("_progress", lambda _: None)("Scanning saved-world cleanup replacements…")
-        return mark_cleanup(*result, values['world'])
-    return result[0], 'RNG cleanup markers were not generated. Select a saved Overworld in the gold tab to include red-concrete replacement blocks.\n\n' + result[1]
+        return mark_cleanup(*result, values['world'], values)
+    import populated_cleanup
+    result = populated_cleanup.annotate('Gold', values, *result)
+    return result
 
 
 def calculate_golem(values):
     def command(output, skip):
         return [str(BINARY), '--golem'] + [values[key] for key in ('seed', 'x', 'z', 'radius', 'view')] + [output, '--skip-candidates', str(skip)]
     def assemble(output, shift):
-        grid = (output / GRID_NAME).read_bytes()
+        grid = (output / BULLET_GRID_NAME).read_bytes()
         village = (output / VILLAGE_NAME).read_bytes()
-        plan = (output / PLAN_NAME).read_text(encoding='utf-8').replace(f'Grid schematic: {output / GRID_NAME}', f'Grid schematic: {GRID_NAME}').replace(f'Village schematic: {output / VILLAGE_NAME}', f'Village schematic: {VILLAGE_NAME}')
+        plan = (output / PLAN_NAME).read_text(encoding='utf-8').replace(f'Grid schematic: {output / BULLET_GRID_NAME}', f'Grid schematic: {BULLET_GRID_NAME}').replace(f'Village schematic: {output / VILLAGE_NAME}', f'Village schematic: {VILLAGE_NAME}')
         return combine(grid, _shift_plan_y(plan, shift), village, 'Village schematic:')
-    return _search_with_terrain(values, command, lambda _: '', assemble, range(0, 161, 32))
+    data, plan = _search_with_terrain(values, command, lambda _: '', assemble, range(0, 161, 32), generated_only=True)
+    import populated_cleanup
+    return populated_cleanup.annotate('Iron', values, data, plan)

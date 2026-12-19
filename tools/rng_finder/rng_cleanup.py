@@ -2,6 +2,8 @@
 import argparse
 from collections import Counter, defaultdict, deque
 import gzip
+import json
+import hashlib
 from pathlib import Path
 import re
 import struct
@@ -19,15 +21,32 @@ CONSUMERS = {
 }
 
 
+def _inflate(raw, window, cap):
+    stream = zlib.decompressobj(window)
+    output = stream.decompress(raw, cap + 1)
+    if len(output) > cap or not stream.eof or stream.unused_data:
+        raise ValueError('Saved census incomplete: compressed NBT exceeds byte cap or is incomplete.')
+    return output
+
+
 class SavedWorld:
-    def __init__(self, path):
+    def __init__(self, path, *, dimension='Overworld', max_chunks=512):
+        if dimension != 'Overworld':
+            raise ValueError('Saved census supports Java 1.12.2 Overworld only; dimension routing is explicit.')
+        self.max_chunks = max_chunks
+        self.chunk_metadata = {}
+        self.dimension = dimension
         self.path = Path(path).expanduser().resolve()
         level = self.path / 'level.dat'
         if not level.is_file() or not (self.path / 'region').is_dir():
             raise ValueError('Select the Overworld save folder containing level.dat and region/.')
         if level.stat().st_size == 0:
             raise ValueError('level.dat is empty. Select a valid saved copy; this tool will not alter or restore your world.')
-        root = read_nbt(level.read_bytes(), root_name=None)
+        if level.stat().st_size > 4 * 1024 * 1024:
+            raise ValueError('Saved census incomplete: level.dat exceeds byte cap.')
+        level_raw = level.read_bytes()
+        self.snapshot_hashes = {'level.dat': hashlib.sha256(level_raw).hexdigest()}
+        root = read_nbt(_inflate(level_raw, 31, 4 * 1024 * 1024), root_name=None, compressed=False)
         if root.get('Data', (0,))[0] != 10:
             raise ValueError('Invalid world level.dat: missing Data compound')
         data = root['Data'][1]
@@ -35,6 +54,8 @@ class SavedWorld:
             raise ValueError('Invalid world level.dat: missing seed or time')
         if data.get('DataVersion', data.get('Version', (10, {}))[1].get('Id', (3, -1)))[1] != 1343:
             raise ValueError('Cleanup markers require a Java 1.12.2 world save (DataVersion 1343).')
+        self.settings = {key: data.get(key, (0, None))[1] for key in ('generatorName', 'generatorVersion', 'generatorOptions', 'MapFeatures', 'raining', 'thundering')}
+        self.settings['GameRules'] = {key: value[1] for key, value in data.get('GameRules', (10, {}))[1].items()}
         self.seed = data['RandomSeed'][1]
         self.time = data['Time'][1]
         self.regions = {}
@@ -43,6 +64,8 @@ class SavedWorld:
     def chunk(self, cx, cz):
         if (cx, cz) in self.chunks:
             return self.chunks[cx, cz]
+        if len(self.chunks) >= self.max_chunks:
+            raise ValueError('Saved census incomplete: chunk cap reached, including fluid boundary reads.')
         region = cx // 32, cz // 32
         if region not in self.regions:
             file = self.path / 'region' / f'r.{region[0]}.{region[1]}.mca'
@@ -50,6 +73,8 @@ class SavedWorld:
                 raise ValueError(f'Cleanup coverage is incomplete: chunk ({cx}, {cz}) has not been saved. Generate/save the required chunks first.')
             for _ in range(3):
                 before = file.stat()
+                if before.st_size > 64 * 1024 * 1024 or len(self.regions) >= 32 or sum(map(len, self.regions.values())) + before.st_size > 128 * 1024 * 1024:
+                    raise ValueError('Saved census incomplete: region byte/count cap reached.')
                 raw = file.read_bytes()
                 after = file.stat()
                 if (before.st_mtime_ns, before.st_size) == (after.st_mtime_ns, after.st_size):
@@ -57,6 +82,7 @@ class SavedWorld:
             else:
                 raise ValueError('The world is changing during the scan. Use a stopped/saved copy and retry.')
             self.regions[region] = raw
+            self.snapshot_hashes[str(file.relative_to(self.path))] = hashlib.sha256(raw).hexdigest()
         raw = self.regions[region]
         index = (cx % 32 + cz % 32 * 32) * 4
         if len(raw) < 8192:
@@ -74,9 +100,9 @@ class SavedWorld:
         compression = raw[offset + 4]
         try:
             if compression == 2:
-                payload = zlib.decompress(payload)
+                payload = _inflate(payload, 15, 2 * 1024 * 1024)
             elif compression == 1:
-                payload = gzip.decompress(payload)
+                payload = _inflate(payload, 31, 2 * 1024 * 1024)
             else:
                 raise ValueError(f'Unsupported 1.12 Anvil compression {compression}')
         except (zlib.error, OSError) as error:
@@ -87,6 +113,9 @@ class SavedWorld:
         level = root['Level'][1]
         if (level['xPos'][1], level['zPos'][1]) != (cx, cz):
             raise ValueError('Anvil chunk coordinates do not match its region slot')
+        self.chunk_metadata[cx, cz] = {
+            'terrain_populated': bool(level.get('TerrainPopulated', (1, 0))[1]),
+            'excluded_counts': {key: len(level[key][1][1]) if key in level else None for key in ('TileTicks', 'Entities', 'TileEntities')}}
         sections = {}
         for section in level['Sections'][1][1]:
             if len(section['Blocks'][1]) != 4096 or len(section['Data'][1]) != 2048:
@@ -113,6 +142,109 @@ class SavedWorld:
 
 
 MAX_CONNECTED_LAVA = 50_000
+MAX_CENSUS_BLOCKS = 16_777_216
+MAX_CENSUS_RECORDS = 100_000
+
+
+def saved_census(world, mode, plan, schematic, values=None):
+    """Snapshot material facts only; never infer a runtime RNG phase from blocks."""
+    from fresh_cleanup import footprint, runtime_identity
+    from combined_litematic import legacy_properties
+    values = values or {}
+    if values.get('mods'):
+        raise ValueError('Saved census cannot infer modified registry/tick flags; vanilla Java 1.12.2 is required.')
+    if mode not in ('Gold', 'Iron') or values.get('dimension', 'Overworld') != 'Overworld':
+        raise ValueError('Saved census requires explicit Iron or Overworld Gold routing.')
+    if values.get('version', '1.12.2') != '1.12.2':
+        raise ValueError('Saved census requires Java 1.12.2 (DataVersion 1343).')
+    seed = re.search(r'World seed: (-?\d+)', plan)
+    if not seed or int(seed[1]) != world.seed:
+        raise ValueError('The selected save has a different world seed from this plan.')
+    chunks = footprint(mode, plan)
+    if len({(x,z) for x,_,z in chunks}) != len(chunks):
+        raise ValueError('Saved census incomplete: duplicate ticking chunks.')
+    if sum(256 * limit for _,limit,_ in chunks) > MAX_CENSUS_BLOCKS:
+        raise ValueError('Saved census incomplete: block cap reached; no truncated census exported.')
+    root = read_nbt(schematic)
+    match = re.search(r'Combined schematic minimum corner: (-?\d+), (-?\d+), (-?\d+)', plan)
+    if not match:
+        raise ValueError('Saved census requires the combined farm/grid placement geometry.')
+    corner = tuple(map(int, match.groups()))
+    dimensions = tuple(root[key][1] for key in ('Width', 'Height', 'Length'))
+    if any(size <= 0 for size in dimensions):
+        raise ValueError('Saved census requires positive protected build dimensions.')
+    def protected(point):
+        return all(corner[a] <= point[a] < corner[a] + dimensions[a] for a in range(3))
+    def blocks():
+        for cx,limit,cz in chunks:
+            for sy,section in sorted(world.chunk(cx,cz).items()):
+                for index,block in enumerate(section['Blocks'][1]):
+                    y = sy*16 + index//256
+                    if y >= limit:
+                        continue
+                    shift = index%2*4
+                    if 'Add' in section:
+                        block |= ((section['Add'][1][index//2] >> shift)&15)<<8
+                    meta = (section['Data'][1][index//2] >> shift)&15
+                    yield (cx*16+index%16,y,cz*16+index//16%16),block*16+meta
+    materials = Counter(state for _,state in blocks() if state//16)
+    runtime_digest, profile_id = runtime_identity()
+    properties = legacy_properties(set(materials), expected_runtime=runtime_digest) if materials else {}
+    if set(properties) != set(materials):
+        raise ValueError('Saved census incomplete: native tick-flag mapping missing states.')
+    removals, overlaps, lava = [], [], {}
+    for point,state in blocks():
+        if state//16 in (10,11):
+            lava[point] = 'lava'
+        if state in properties and properties[state]['tick_randomly']:
+            record = dict(position=list(point), legacy_state=state, tick_randomly=True,
+                          action='Review/remove or replace with nonflammable inert solid; preserve support, collision, light and fluid boundaries.')
+            (overlaps if protected(point) else removals).append(record)
+            if len(removals)+len(overlaps) > MAX_CENSUS_RECORDS:
+                raise ValueError('Saved census incomplete: direct tick record cap reached.')
+    include_connected_lava(world, lava)
+    connected = [dict(position=list(p), action='Replace connected lava with nonflammable inert solid after checking boundaries.')
+                 for p in sorted(lava) if not protected(p)]
+    unknowns = ['Scheduled ticks, entities, block entities and weather are excluded from synchronization analysis.',
+                'No future generation, cross-boundary decoration/structure writes, edits, fluid motion or chunk-list history is simulated.',
+                'Water influence and nonconnected future fluid supplies are unresolved; six-connected existing lava only.',
+                'Snapshot settings and blocks do not establish future RNG synchronization, loaded set or runtime phase.']
+    if any(not metadata['terrain_populated'] for metadata in world.chunk_metadata.values()):
+        unknowns.append('Unpopulated or missing TerrainPopulated metadata: future decoration is unresolved.')
+    if any(value is None for key,value in world.settings.items() if key != 'GameRules'):
+        unknowns.append('Some saved generation/weather settings are missing; they remain unknown.')
+    if overlaps:
+        unknowns.append('Direct tick blocks overlap protected geometry; resolve manually without damaging machinery or housing.')
+    if not re.search(r'^(?:Suggested player position|Player position): ', plan, re.M):
+        unknowns.append('AFK/player position is not recorded; actual ticking-footprint membership is unknown.')
+    if mode == 'Iron':
+        unknowns.append('Iron has no verified normal-world pre-village phase/order: existing model assumes randomTickSpeed=0 and doMobSpawning=false; census does not remove that limitation.')
+    position = re.search(r'^(?:Suggested player position|Player position): ([^\n]+)', plan, re.M)
+    view = re.search(r'(?:Server view distance|server view distance): (\d+)', plan)
+    return dict(schema='saved-census-v1', complete=False, mode=mode, dimension='Overworld', version='1.12.2',
+                tick_flag_runtime_sha256=runtime_digest, tick_flag_profile_id=profile_id,
+                save=str(world.path), seed=str(world.seed), saved_time=world.time, settings=world.settings,
+                supplied_settings={key: values.get(key, 'unspecified') for key in ('version','dimension','generator','generator_options','structures')},
+                supplied_player_position=position[1] if position else None, supplied_view=int(view[1]) if view else None,
+                ticking_footprint_verification='Derived plan footprint only; actual loaded/ticking set is unverified.',
+                players='single non-spectator assumed by plan; actual saved online/ticking population is unknown',
+                phase='Gold: declared pre-portal random-tick prefix after scheduled reset; Iron: all derived ticking chunks before village, runtime order unknown',
+                footprint=[dict(chunk=[x,z], y_max_exclusive=limit) for x,limit,z in chunks],
+                caps=dict(chunks=world.max_chunks, blocks=MAX_CENSUS_BLOCKS, records=MAX_CENSUS_RECORDS, connected_lava=MAX_CONNECTED_LAVA),
+                saved_material_counts=dict(sorted(materials.items())), direct_tick_removals=removals,
+                protected_geometry=dict(corner=corner, dimensions=dimensions, scope='Entire combined farm/grid/portal/village volume, including reserved air, doors and entity housing'),
+                protected_direct_tick_overlaps=overlaps, connected_lava_replacements=connected,
+                protected_connected_lava=[list(p) for p in sorted(lava) if protected(p)],
+                snapshot_hashes=world.snapshot_hashes,
+                inspected_chunks=[dict(chunk=list(chunk), **metadata) for chunk,metadata in sorted(world.chunk_metadata.items())],
+                unknown_operations=unknowns)
+
+
+def census_report(census):
+    return ('Saved material census: INCOMPLETE for future RNG synchronization. No save is edited.\n'
+            'Direct native tick flags are potential consumers, not proof of a World.rand draw. '
+            'Removal/replacement coordinates exclude the protected combined build volume.\n'
+            'Saved census JSON:\n' + json.dumps(census, sort_keys=True, separators=(',', ':')) + '\n\n')
 
 
 def include_connected_lava(world, positions):
@@ -120,7 +252,7 @@ def include_connected_lava(world, positions):
     pending = deque(p for p, reason in positions.items() if reason in ('lava', 'flowing lava'))
     seen, body = set(pending), set(pending)
     if len(body) > MAX_CONNECTED_LAVA:
-        raise ValueError('Connected lava body exceeds the 50000-block cleanup limit; inspect it before exporting.')
+        raise ValueError('Saved census incomplete: connected lava body exceeds the 50000-block cleanup limit; inspect it before exporting.')
     while pending:
         x, y, z = pending.popleft()
         for dx, dy, dz in ((1,0,0),(-1,0,0),(0,1,0),(0,-1,0),(0,0,1),(0,0,-1)):
@@ -131,7 +263,7 @@ def include_connected_lava(world, positions):
             if world.block(*point)[0] in (10,11):
                 body.add(point)
                 if len(body) > MAX_CONNECTED_LAVA:
-                    raise ValueError('Connected lava body exceeds the 50000-block cleanup limit; inspect it before exporting.')
+                    raise ValueError('Saved census incomplete: connected lava body exceeds the 50000-block cleanup limit; inspect it before exporting.')
                 positions.setdefault(point, 'connected lava supply outside the tick prefix')
                 pending.append(point)
 
@@ -229,10 +361,15 @@ def cleanup_litematic(positions):
     return write_nbt(root, root_name=''), origin, len(regions), total_volume, largest
 
 
-def mark_cleanup(schematic, plan, world_path):
+def mark_cleanup(schematic, plan, world_path, values=None):
     from combined_litematic import combined_litematic
     world = SavedWorld(world_path)
+    census = saved_census(world, 'Gold', plan, schematic, values)
     positions, rank = cleanup_positions(world, plan)
+    for record in census['direct_tick_removals']:
+        positions.setdefault(tuple(record['position']), 'native random-tick flag (potential consumer)')
+    box = census['protected_geometry']
+    positions = {p: reason for p, reason in positions.items() if not all(box['corner'][a] <= p[a] < box['corner'][a]+box['dimensions'][a] for a in range(3))}
     data, origin, regions, volume = combined_litematic(schematic, plan, positions)
     plan = plan.replace('Combined schematic minimum corner:', 'Farm template minimum corner (reference only):').replace('Combined dimensions:', 'Farm template dimensions:')
     enclosing = read_nbt(data, root_name=None)['Metadata'][1]['EnclosingSize'][1]
@@ -249,7 +386,7 @@ def mark_cleanup(schematic, plan, world_path):
         'Replace grass/mycelium with coarse dirt, lava with inert solids, leaves with player-placed non-decaying leaves, and remove marked fire/growth/unsupported plants.',
         'Preview before editing. Paste with AIR IGNORED. Red concrete is nonflammable; it replaces the old cleanup wool too. Saved-block coverage does not verify later changes, scheduled updates or server mods.']
     summary.extend(f'  {name}: {count}' for name,count in sorted(Counter(positions.values()).items()))
-    return data, '\n'.join(summary)+'\n\n'+plan
+    return data, census_report(census) + '\n'.join(summary)+'\n\n'+plan
 
 
 if __name__ == '__main__':

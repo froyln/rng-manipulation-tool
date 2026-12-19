@@ -23,7 +23,7 @@ for i,(block,meta) in enumerate(zip(a['Blocks'][1],a['Data'][1])):
 assert removed==206 and len(b['TileEntities'][1][1])==1875
 assert all(not obsolete_detector(*(t[k][1] for k in ('x','y','z'))) for t in b['TileEntities'][1][1])
 
-gui.scan_terrain=lambda *_:(True,'Test: terrain stubbed')
+gui.scan_terrain=lambda *_, **kwargs:(True,'Test: terrain stubbed')
 common=dict(seed='12345',x='0',z='0',radius='128',view='10')
 cases=[(gui.calculate,dict(common,mob='witch',bound='16',players_min='1',players_max='1')),
        (gui.calculate_fortune,dict(common,ore='diamond',level='3',target='4',advances='0')),
@@ -49,15 +49,22 @@ for calculate,values in cases:
    command+=['--skip-candidates',re.search(r'Terrain candidate index: (\d+)',plan).group(1)]
   subprocess.run(command,input=text,text=True,check=True,capture_output=True)
   assert read_nbt((output/'rng-combined.schematic').read_bytes())==root
-  assert (output/'autosave-detector.schematic').read_bytes()==(TOOL/'reference/command-autosave-detector-1.12.schematic').read_bytes()
+  if 'Grid type: bullet hopper' in plan:
+   assert not (output/'autosave-detector.schematic').exists()
+   assert (output/'bullet-hopper-grid.schematic').read_bytes()==(TOOL/'reference/bullet-hopper-grid.schematic').read_bytes()
+  else:
+   assert (output/'autosave-detector.schematic').read_bytes()==(TOOL/'reference/command-autosave-detector-1.12.schematic').read_bytes()
   assert 'Connected CLI output:' in (output/'rng-finder-plan.txt').read_text()
   saved=(output/'rng-combined.schematic').read_bytes()
   assert subprocess.run(command,input=text,text=True,capture_output=True).returncode
   assert (output/'rng-combined.schematic').read_bytes()==saved
- assert root['Blocks'][1].count(12)==8
- assert 'Switch the single AFK lever ON' in plan or 'Switch the AFK lever ON' in plan
+ assert root['Blocks'][1].count(12)==(0 if 'Grid type: bullet hopper' in plan else 8)
+ assert any(text in plan for text in ('Switch the single AFK lever ON','Switch the AFK lever ON','Switch the supplied lever'))
  assert root['Blocks'][1].count(69)>=1
- if 'Grid type: scheduled repeater' not in plan:
+ if 'Grid type: bullet hopper' in plan:
+  assert len(root['TileEntities'][1][1])==1845
+  assert 'no second detector or adapter' in plan
+ elif 'Grid type: scheduled repeater' not in plan:
   assert len(root['TileEntities'][1][1])==1880
   assert 'recurring pulses do not drive the startup piston' in plan
  if calculate==gui.calculate_golem:

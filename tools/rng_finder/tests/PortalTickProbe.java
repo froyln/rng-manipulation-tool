@@ -40,7 +40,7 @@ public final class PortalTickProbe {
             return result;
         }
     }
-    private static final class ProbeWorld extends WorldServer {
+    static final class ProbeWorld extends WorldServer {
         private ProbeWorld() { super(null, null, null, 0, null); }
         @Override public boolean checkLight(BlockPos pos) { return true; }
         @Override public boolean isRaining() { return false; }
@@ -49,19 +49,19 @@ public final class PortalTickProbe {
         @Override public boolean canBlockFreezeNoWater(BlockPos pos) { return false; }
         void runBlocks() { super.updateBlocks(); }
     }
-    private static final class ProbeMap extends PlayerChunkMap {
+    static final class ProbeMap extends PlayerChunkMap {
         List<Chunk> chunks;
         private ProbeMap() { super(null); }
         @Override public Iterator<Chunk> getChunkIterator() { return chunks.iterator(); }
     }
-    private static final class ProbeChunk extends Chunk {
+    static final class ProbeChunk extends Chunk {
         final ExtendedBlockStorage[] sections = new ExtendedBlockStorage[16];
         ProbeChunk(World world, int x, int z) { super(world, x, z); }
         @Override public void onTick(boolean skip) {}
         @Override public void enqueueRelightChecks() {}
         @Override public ExtendedBlockStorage[] getBlockStorageArray() { return sections; }
     }
-    private static void set(Object object, Class<?> owner, String name, Object value) throws Exception {
+    static void set(Object object, Class<?> owner, String name, Object value) throws Exception {
         Field field = owner.getDeclaredField(name);
         field.setAccessible(true);
         field.set(object, value);
@@ -73,28 +73,35 @@ public final class PortalTickProbe {
             System.exit(1);
         }
     }
-    private static void run() throws Exception {
+    static ProbeWorld fixture(Random random, long seed, double x, double y, double z, boolean spawning) throws Exception {
         Bootstrap.register();
         Field field = Unsafe.class.getDeclaredField("theUnsafe");
         field.setAccessible(true);
         Unsafe unsafe = (Unsafe) field.get(null);
         ProbeWorld world = (ProbeWorld) unsafe.allocateInstance(ProbeWorld.class);
         ProbeMap map = (ProbeMap) unsafe.allocateInstance(ProbeMap.class);
-        ProbeRandom random = new ProbeRandom();
-        WorldInfo info = new WorldInfo(new WorldSettings(12345L, GameType.SURVIVAL, false, false, WorldType.DEFAULT), "probe");
+        WorldInfo info = new WorldInfo(new WorldSettings(seed, GameType.SURVIVAL, false, false, WorldType.DEFAULT), "probe");
         info.setDifficulty(EnumDifficulty.HARD);
-        info.getGameRulesInstance().setOrCreateGameRule("doMobSpawning", "true");
+        info.getGameRulesInstance().setOrCreateGameRule("doMobSpawning", Boolean.toString(spawning));
         info.getGameRulesInstance().setOrCreateGameRule("randomTickSpeed", "3");
         set(world, World.class, "worldInfo", info);
         set(world, World.class, "rand", random);
         set(world, World.class, "profiler", new Profiler());
         set(world, World.class, "provider", new WorldProviderSurface());
         EntityPlayerMP player = (EntityPlayerMP) unsafe.allocateInstance(EntityPlayerMP.class);
-        player.posX = 7752.5; player.posY = 66; player.posZ = 8712.5;
+        player.posX = x; player.posY = y; player.posZ = z;
         List<net.minecraft.entity.player.EntityPlayer> players = new ArrayList<>();
         players.add(player);
         set(world, World.class, "playerEntities", players);
         map.chunks = new ArrayList<>();
+        set(world, WorldServer.class, "playerChunkMap", map);
+        return world;
+    }
+    private static void run() throws Exception {
+        ProbeRandom random = new ProbeRandom();
+        ProbeWorld world = fixture(random, 12345L, 7752.5, 66, 8712.5, true);
+        ProbeMap map = (ProbeMap) world.getPlayerChunkMap();
+        EntityPlayerMP player = (EntityPlayerMP) world.playerEntities.get(0);
         for (int x = 484 - 10; x <= 484 + 10; x++) {
             for (int z = 544 - 10; z <= 544 + 10; z++) {
                 double dx = x * 16 + 8 - player.posX, dz = z * 16 + 8 - player.posZ;
@@ -110,7 +117,6 @@ public final class PortalTickProbe {
                 map.chunks.add(chunk);
             }
         }
-        set(world, WorldServer.class, "playerChunkMap", map);
         world.setRandomSeed(6, 7, 10387319);
         for (int i = 0; i < 4; i++) random.nextInt(60);
         try { world.runBlocks(); } catch (Stop expected) {}

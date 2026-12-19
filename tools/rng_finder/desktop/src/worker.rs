@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::{
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, ChildStdin, Command, Stdio},
     sync::mpsc::{self, Receiver},
     thread,
 };
@@ -12,6 +12,25 @@ use std::{
 pub struct Coordinate {
     pub label: String,
     pub xyz: [String; 3],
+}
+#[derive(Debug, Clone, Deserialize)]
+pub struct MobRow {
+    pub id: String,
+    pub region: [i32; 2],
+    pub bound: i32,
+    pub player: [f64; 3],
+    pub target: [i32; 3],
+    pub distance_squared_quarters: i64,
+    pub output_spawn_units: Option<u32>,
+    #[serde(default)]
+    pub clearance_blocks: u32,
+    pub status: String,
+    pub reason: String,
+}
+impl MobRow {
+    pub fn key(&self) -> (bool,bool,std::cmp::Reverse<u32>,i64,i32,i32,i32,&str) {
+        (self.clearance_blocks>0,self.output_spawn_units.is_none(),std::cmp::Reverse(self.output_spawn_units.unwrap_or(0)),self.distance_squared_quarters,self.region[0],self.region[1],self.bound,&self.id)
+    }
 }
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -37,11 +56,18 @@ pub enum Event {
         message: String,
         field: Option<String>,
     },
+    Batchstarted { batch: String, fingerprint: String },
+    Mobcandidate { batch: String, fingerprint: String, candidate: MobRow },
+    Batchprogress { batch: String, fingerprint: String, visited: usize, total: usize,
+        found: usize, accepted: usize, rejected: usize, errors: usize, pending: usize, complete: bool },
+    Batchdone { batch: String, fingerprint: String },
+    Mobartifact { batch: String, fingerprint: String, id: String, directory: String, plan: String, coordinates: Vec<Coordinate>, requirements: Vec<String> },
     Cancelled,
 }
 
 pub struct Worker {
     child: Child,
+    input: ChildStdin,
     pub events: Receiver<Result<Event, String>>,
     completed: bool,
 }
@@ -64,7 +90,7 @@ impl Worker {
             .map_err(|e| format!("Could not start Python 3: {e}"))?;
         let output = child.stdout.take().unwrap();
         let errors = child.stderr.take().unwrap();
-        let (sender, events) = mpsc::channel();
+        let (sender, events) = mpsc::sync_channel(1024);
         let err_sender = sender.clone();
         thread::spawn(move || {
             let mut reader = BufReader::new(errors);
@@ -94,18 +120,19 @@ impl Worker {
                 }
             }
         });
+        let input = child.stdin.take().unwrap();
         let mut worker = Self {
+            input,
             child,
             events,
             completed: false,
         };
-        let mut input = worker.child.stdin.take().unwrap();
-        if let Err(error) = serde_json::to_writer(&mut input, &request)
-            .and_then(|_| input.flush().map_err(serde_json::Error::io))
-        {
-            return Err(format!("Could not send worker request: {error}"));
-        }
+        worker.send(&request)?;
         Ok(worker)
+    }
+    pub fn send(&mut self, request: &Value) -> Result<(), String> {
+        serde_json::to_writer(&mut self.input, request).map_err(|e|e.to_string())?;
+        self.input.write_all(b"\n").and_then(|_|self.input.flush()).map_err(|e|e.to_string())
     }
     pub fn cancel(&mut self) {
         #[cfg(unix)]
@@ -156,4 +183,12 @@ pub fn tool_dir() -> PathBuf {
         .parent()
         .unwrap()
         .to_path_buf()
+}
+
+pub fn arithmetic_request_for(root: &Path) -> PathBuf {
+    root.join("tools/rng_finder/examples/arithmetic.json")
+}
+
+pub fn arithmetic_request() -> PathBuf {
+    arithmetic_request_for(tool_dir().parent().unwrap().parent().unwrap())
 }

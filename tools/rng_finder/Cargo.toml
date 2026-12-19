@@ -4,3 +4,12 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+
+[[example]]
+name = "nether-roof"
+path = "src/nether_roof.rs"
+test = true
+
+[profile.dev]
+debug = 0
+incremental = false

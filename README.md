@@ -7,24 +7,25 @@ The current Pigman template omits accidentally captured trees/plants and the obs
 ## Requirements
 
 - Rust/Cargo to build the calculator.
-- Python 3 for the headless assembly/terrain worker; no pip packages required. Tkinter is needed only for the retained legacy interface.
+- Python 3.11 or later for the headless assembly/terrain worker; no pip packages required. Tkinter is needed only for the retained legacy interface.
 - Linux desktop with a file-dialog portal or Zenity fallback for the Rust UI; other platforms are not yet verified.
 - A JDK (`java` and `javac`) and a locally prepared **MCP stable-39, Minecraft 1.12.2 deobfuscated runtime** with its dependencies for desktop terrain scanning and native palette conversion. Java 8 was used for gameplay tests. Minecraft binaries and decompiled game code are not included.
 
-The command-line calculator works without the Minecraft runtime. **The desktop Find action requires it**, including when a saved world is selected.
+The command-line calculator works without the Minecraft runtime. The Mob, Fortune, Iron and Gold desktop searches require it, including when a saved world is selected. The Witch calculators take explicit inputs and have separate requirements below.
 
 ## Build and launch
 
 From the repository root:
 
 ```sh
-cargo build --release --manifest-path tools/rng_finder/Cargo.toml
+cargo build --release --locked --manifest-path tools/rng_finder/Cargo.toml
+python3 tools/rng_finder/build_engines.py
 cargo run --release --locked --manifest-path tools/rng_finder/desktop/Cargo.toml
 ```
 
-The Rust UI has horizontal top tabs, dark purple styling, short hover/tab/panel animations and a Reduced motion control (`RNG_REDUCED_MOTION=1` to disable transitions at startup). All four modes share world/server inputs and retain their own settings. Search/terrain/cleanup/export run in a background worker; Find/Cancel, Next and Export remain visible while panels scroll. The footer supports 100/150/200% scaling.
+The Rust desktop has six tabs. Mob, Fortune, Iron and Gold share world and server inputs. Each mode keeps its own settings. Mob ranks terrain-accepted candidates by conditional output and AFK distance. Wait for the batch to finish before treating the first row as the final recommendation. Check rejected rows for clearance problems. Use the plan's player coordinates when they differ from a marker or start platform.
 
-Use Ctrl+Enter to search, Escape to cancel and Ctrl+S to export. Tab/Shift+Tab moves focus; Enter/Space activates buttons and Left/Right changes focused tabs or choices. Review coordinates, build requirements and the complete plan before export. Existing files are never overwritten. [Preview and verification](docs/interface/IMPLEMENTATION.md).
+Use Ctrl+Enter to search, Escape to cancel and Ctrl+S to export. Tab/Shift+Tab moves focus; Enter/Space activates buttons and Left/Right changes focused tabs or choices. Review coordinates, build requirements and the complete plan before export. Existing files are never overwritten. [Earlier interface preview and verification](docs/interface/IMPLEMENTATION.md).
 
 The Tkinter fallback remains available with `python3 tools/rng_finder/gui.py` (including its existing `--world SAVE` argument). It may need your operating system's Python Tk package (`python3-tk` on Debian/Ubuntu). The Rust UI selects saved worlds in Gold. Python and Java remain required: this is not a Python-free distribution.
 
@@ -50,12 +51,27 @@ For the standalone interactive calculator:
 cargo run --release --manifest-path tools/rng_finder/Cargo.toml
 ```
 
+## Witch calculators
+
+Run `python3 tools/rng_finder/build_engines.py` after changing calculator sources, examples or toolchains. This builds the four local Rust examples and records file hashes under `tools/rng_finder/target/`. The desktop rechecks these before export. A local build identifies what ran. It does not certify gameplay results.
+
+* **Quad Witch** can enumerate reset and advance schedules. For declared world or global RNG draws, choose Arithmetic request and use `examples/arithmetic.json` under the tool directory. The example reproduces Java Random's first signed integer for seed zero. Enter the internal state for each draw. Laboratory evidence replay, entity initialization and chunk proposals are unavailable in this standalone arithmetic profile.
+* **Perimeter request** and **Perimeter search** take `examples/example-request.json` and `examples/example-positive-search.json` respectively. These describe synthetic geometry. A missing input can make a path unavailable. Compare each candidate's status before using the ranking.
+* **Advanced Witch RNG** compares finite declared scenarios. See `examples/advanced-witch.json`. Gaussian paths depend on exact JDK files. The positive perimeter example and Advanced calculations use the OpenJDK 8u514 files listed in `examples/strict-runtime.json`. Historical perimeter requests keep their separate JDK check.
+
+These calculations do not measure sustained farm output. No world, live capture or private runtime installation is included.
+
+## Terrain and cleanup limits
+
+The standalone scanner uses MCP base generation with structures enabled. It prefers the Minecraft 1.12.2 dependency versions in a shared Gradle cache. Use an explicit classpath if the cache mixes incompatible versions. The plan records the local runtime digest for cleanup. Seed predictions cannot establish the contents or tick order of an inhabited world. Populated reference data is unavailable without a separate matching registration. Check actual blocks before editing.
+
 ## Verification
 
 ```sh
 cargo test --manifest-path tools/rng_finder/Cargo.toml
 cargo test --locked --manifest-path tools/rng_finder/desktop/Cargo.toml
 python3 tools/rng_finder/tests/check_desktop_worker.py
+python3 tools/rng_finder/tests/test_quad_schedule.py
 python3 tools/rng_finder/tests/check_autosave_schematic.py
 python3 tools/rng_finder/tests/check_combined_schematic.py
 ```
@@ -63,6 +79,9 @@ python3 tools/rng_finder/tests/check_combined_schematic.py
 With the configured MCP runtime:
 
 ```sh
+python3 tools/rng_finder/tests/check_terrain_scan.py
+python3 tools/rng_finder/tests/check_candidate_batch.py
+python3 tools/rng_finder/tests/check_bullet_export.py
 python3 tools/rng_finder/tests/check_portal_tick_model.py
 python3 tools/rng_finder/tests/check_portal_successes.py
 python3 tools/rng_finder/tests/check_portal_water.py
@@ -84,8 +103,12 @@ That constructed reference seed matches3/3at region0,0; it is not a recommendati
 
 The default sliced Pigman template transports mobs toward+Z over packed ice, through open fence gates and into a dry receiving channel outside the portal chunk. Leave the outlet gates open and empty/connect the receiving channel to your own collection system. When upgrading an old flat-floor build, remove the old last floor row identified in the new plan before a non-air paste. Always use the new plan's placement origin: the lower receiving floor changes the schematic origin while portal/grid/AFK world coordinates stay fixed. Legacy trace-mode frames retain their old layout.
 
-## Shared detector and Mob roof
+## Hopper grid and Mob roof
 
-Mob, Fortune, Iron and Gold trace/manual preserve Xcom’s loading lattice while using Command’s shared sand detector. Leave the single AFK lever on; regenerate the complete build and follow its new minimum corner. Clear obsolete detector blocks before a non-air retrofit. Scheduled Gold keeps its grid, ice/water platform and native compact cleanup export.
+Mob, Fortune and Iron use Slowik’s combined hopper grid. Regenerate the complete build and follow the new minimum corner. Remove obsolete circuitry before a non-air paste. Test the schematic on a disposable copy first. Preserve inventories and avoid neighbor updates during placement.
+
+For Fortune and Iron, switch the original lever on from the white platform and allow two natural autosaves. For Mob, switch it on at the start platform, return to the separate AFK point and allow three natural autosaves. Leave the lever on. Supply your own access route. Gold keeps its separate scheduled and manual layouts.
+
+Slime calculations cover underground slime chunks below Y40. The scanner rejects unsupported biome spawn lists. Entity RNG still controls the spawn gate and size.
 
 Mob candidates include a non-spawnable opaque bottom-stone-slab roof with a 15-block overhang, a three-block interior and species clearance. Search rejects incompatible height bounds or circuit conflicts. Clear the listed interior/floor volumes before non-air placement, and spawn-proof terrain below the roof shadow. The sampled-column control remains above the roof. [Evidence and limits](docs/VALIDATION.md).

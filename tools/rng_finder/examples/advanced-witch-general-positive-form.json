@@ -1,0 +1,21 @@
+{
+  "advanced_biome": "Plains default515",
+  "advanced_chamber": "2160,3360,2495,3695,30",
+  "advanced_chunks": "145,215",
+  "advanced_entity": "Controlled fresh empty-cache",
+  "advanced_entity_base": "30000",
+  "advanced_globals": "25214904108",
+  "advanced_huts": "",
+  "advanced_input": "Build laboratory inputs",
+  "advanced_layers": "3,6,9,12,15,18,21,24,27;none",
+  "advanced_order": "Declared ordered prefix",
+  "advanced_prefix": "1",
+  "advanced_profile": "Controlled unticked laboratory",
+  "advanced_spawn": "1000,64,1000",
+  "quad_afk": "2328,80,3528",
+  "quad_center": "0,0",
+  "quad_high": "0",
+  "quad_low": "0",
+  "quad_radius": "0",
+  "quad_seed": "182096850350190"
+}

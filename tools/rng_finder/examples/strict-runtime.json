@@ -1,0 +1,31 @@
+{
+  "accepted_lab_runtime_profile_sha256": "3d42bc299cd16ce70cdb6385b72f7ee655945ae3d000989b597f89e3b30b3bfe",
+  "jdk_files": [
+    {
+      "path": "/usr/lib/jvm/java-8-openjdk/bin/java",
+      "sha256": "82b427a7ad6e9a1e92f9525b20d6f5d00da219a871f78446fa63fd08c8caf1bd"
+    },
+    {
+      "path": "/usr/lib/jvm/java-8-openjdk/bin/javac",
+      "sha256": "82bf007aa6887b2432de5be369d31a3a34a576804792eba276fdd6db5e3de7ae"
+    },
+    {
+      "path": "/usr/lib/jvm/java-8-openjdk/jre/lib/rt.jar",
+      "sha256": "d4910f6d77c9f7b8dd50cfea16ee8b3950f17f28f81c78b5aa202855da253c55"
+    },
+    {
+      "path": "/usr/lib/jvm/java-8-openjdk/lib/tools.jar",
+      "sha256": "fc5c42deb993805da209ac623652a975189cea3e02144a7eec7ff112cc051917"
+    },
+    {
+      "path": "/usr/lib/jvm/java-8-openjdk/jre/lib/amd64/server/libjvm.so",
+      "sha256": "bd695e4986611a7c952ce40863a8766b1c14467dc27958dfdfe8c1a55dee3553"
+    }
+  ],
+  "schema": "advanced-witch-strictmath-v1",
+  "scope": "Current accepted 8u514 StrictMath backend only; no historical JVM equivalence claim",
+  "source": "tools/rng_finder/StrictGaussian.java",
+  "source_sha256": "07cba94821b399a29e10a54756398ad1e61baaed0b43d569b4ad41be387bed42",
+  "vectors": "research/multiple-witch/aw-synthetic-lab-sets-v2/strict-vectors.json",
+  "vectors_sha256": "66c0bece386ea2bdbe502c4bc8d2b4df01c9b4583e19a2171ab70d44794f47b7"
+}

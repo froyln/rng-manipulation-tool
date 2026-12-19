@@ -32,3 +32,9 @@ RandomFT's Pigman tools and tick-order explanations informed the1.12research; Co
 `tools/rng_finder/reference/prepare_shared_detector.py` derives `xcom-shared-detector-grid.schematic` from the unchanged Xcom original, removing 206 obsolete non-air detector/feed blocks and 12 comparators while preserving the loading lattice. It reuses Command’s already adapted sand detector. Original attribution and redistribution limitations above remain unchanged.
 
 The desktop crate depends on Iced and RFD as declared in its Cargo manifest/lockfile; their upstream licenses apply. Minecraft binaries, decompiled runtime code and private research worlds/logs are not distributed.
+
+## Slowik’s combined hopper grid
+
+The Mob, Fortune and Iron reference in `tools/rng_finder/reference/bullet-hopper-grid.schematic` is a legacy format conversion of the supplied `bullet_hopper_grid (1).litematic`. Its metadata credits Slowik. The conversion preserves 35,931 non-air blocks and 1,845 block entities. No upstream license or revision accompanied the original. No ownership is claimed.
+
+For a private conversion comparison, place the original at `sources/bullet-hopper-grid.litematic` (SHA-256 `fe99c50bb6bbdb588979ebe1083427d220eea0ee615b1a5c0ebc55c6fa19f47d`). Run `python3 tools/rng_finder/tests/check_bullet_grid.py` with the MCP runtime. The original file is not required for normal use.

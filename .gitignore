@@ -11,3 +11,7 @@ worlds/
 output/
 .idea/
 .vscode/
+
+# Java runtime logs and rotated archives
+logs/
+*.log.gz

@@ -77,9 +77,11 @@ Tick #3; list index 2; chunk (0, -1)
                 if palette[value]['Name']==(8,'minecraft:concrete'):
                     assert palette[value]['Properties'][1]['color']==(8,'red')
                     decoded.add(tuple(corner[a]+offset[a]+v for a,v in enumerate((xx,yy,zz))))
-    assert decoded == expected
+    # Full native tick-flag inventory also includes persistent leaves and reeds,
+    # conservatively; the legacy World.rand-consumer subset above is unchanged.
+    assert decoded == expected | {(-30,32,-16),(-29,32,-16)}
     assert len(parsed['Regions'][1])==2
-    assert parsed['Metadata'][1]['TotalBlocks']==(4,6)
+    assert parsed['Metadata'][1]['TotalBlocks']==(4,8)
     assert region.read_bytes()==before
     try:cleanup_positions(SavedWorld(world),plan.replace('World seed: 42','World seed: 43'))
     except ValueError as e:assert 'different world seed' in str(e)
@@ -90,7 +92,7 @@ Tick #3; list index 2; chunk (0, -1)
     values=dict(world=str(world),seed='42')
     with patch.object(gui,'_search_with_terrain',return_value=(write_nbt(root),plan)):
         result=gui.calculate_portal(values)
-    assert '4 blocks' in result[1] and 'Regions' in read_nbt(result[0],root_name=None) and len(result)==2
+    assert 'RNG RED REPLACEMENTS: 6 blocks.' in result[1] and 'Regions' in read_nbt(result[0],root_name=None) and len(result)==2
 print('Java NBT encoding, saved-world scope/seed/coverage, red concrete, farm/sign coordinates and desktop wiring verified')
 
 points={(-65,2,-65),(-64,3,-64),(64,90,64)}

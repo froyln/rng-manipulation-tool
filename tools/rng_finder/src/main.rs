@@ -1,36 +1,11 @@
+mod java_random;
+mod quad_mechanics;
+use quad_mechanics::{mansion_reset_rng, chunk_hash};
+
+use java_random::JavaRandom;
+
 use std::io::{self, Write};
 use std::path::Path;
-
-const MULT: u64 = 0x5deece66d;
-const MASK: u64 = (1 << 48) - 1;
-
-#[derive(Clone, Copy)]
-struct JavaRandom(u64);
-impl JavaRandom {
-    fn new(seed: i64) -> Self {
-        Self((seed as u64 ^ MULT) & MASK)
-    }
-    fn next(&mut self, bits: u32) -> u32 {
-        self.0 = self.0.wrapping_mul(MULT).wrapping_add(11) & MASK;
-        (self.0 >> (48 - bits)) as u32
-    }
-    fn next_int_unbounded(&mut self) -> i32 {
-        self.next(32) as i32
-    }
-    fn next_int(&mut self, bound: i32) -> i32 {
-        assert!(bound > 0);
-        if bound & (bound - 1) == 0 {
-            return ((bound as i64 * self.next(31) as i64) >> 31) as i32;
-        }
-        loop {
-            let bits = self.next(31) as i32;
-            let value = bits % bound;
-            if bits.wrapping_sub(value).wrapping_add(bound - 1) >= 0 {
-                return value;
-            }
-        }
-    }
-}
 
 fn parse_seed(input: &str) -> i64 {
     if let Ok(n) = input.parse::<i64>() {
@@ -39,19 +14,6 @@ fn parse_seed(input: &str) -> i64 {
     input
         .encode_utf16()
         .fold(0_i32, |h, c| h.wrapping_mul(31).wrapping_add(c as i32)) as i64
-}
-
-fn mansion_reset_rng(seed: i64, region_x: i32, region_z: i32) -> JavaRandom {
-    let seed = (region_x as i64)
-        .wrapping_mul(341873128712)
-        .wrapping_add((region_z as i64).wrapping_mul(132897987541))
-        .wrapping_add(seed)
-        .wrapping_add(10387319);
-    let mut rng = JavaRandom::new(seed);
-    for _ in 0..4 {
-        rng.next_int(60);
-    }
-    rng
 }
 
 fn portal_success(rng: &mut JavaRandom, difficulty: i32, required: usize) -> Option<(usize, i32)> {
@@ -96,15 +58,6 @@ fn portal_tick_candidate(
     portal_success(&mut rng, difficulty, required)
 }
 
-fn chunk_hash(x: i32, z: i32) -> u32 {
-    let sx = 1664525_i32.wrapping_mul(x).wrapping_add(1013904223);
-    let sz = 1664525_i32
-        .wrapping_mul(z ^ 0xdeadbeefu32 as i32)
-        .wrapping_add(1013904223);
-    let h = (sx ^ sz) as u32;
-    h ^ (h >> 16)
-}
-
 // shortcut: assumes a freshly sized Java 8 HashSet and a complete sent-chunk square.
 fn first_spawn_chunk(player_x: i32, player_z: i32, view: i32) -> (i32, i32) {
     let radius = view.min(7);
@@ -142,6 +95,20 @@ fn control_position(region_x: i32, region_z: i32, view: i32) -> (i32, i32, i32) 
     (gx + 10 * 16 + 8, 66, gz + (1 - view) * 16 + 8)
 }
 
+fn bullet_control_position(region_x: i32, region_z: i32) -> (i32, i32, i32) {
+    (region_x * 1280 - 112 + 873, 71, region_z * 1280 - 112 + 279)
+}
+
+fn bullet_grid_plan(plan: &Path, gx: i32, gy: i32, gz: i32) -> io::Result<()> {
+    let mut file = std::fs::OpenOptions::new().append(true).open(plan)?;
+    writeln!(file, "\nGrid type: bullet hopper (Slowik combined grid and embedded autosave circuitry)\nGrid dimensions: 880 x 15 x 560; orientation unchanged; preserve all inventories and captured block states.\nStart lever: {}, {}, {}. Switch ON once and leave ON. Stand at the reported player position. Allow two natural autosaves to synchronize before checking the target action.\nEmbedded central circuitry bounds (not a deletion mask): {}, {}, {} to {}, {}, {}. No separate Command detector or startup adapter is required.\nPrepared reset-window evidence covers server view distances 10 and 20; other distances, normal terrain and survival construction remain unverified. Fortune harvesting and farm rates remain conditional. Never paste this replacement over an old grid without clearing conflicting old circuitry in a disposable copy first.", gx+872, gy+8, gz+279, gx+540, gy, gz+208, gx+567, gy+14, gz+351)
+}
+
+fn anchored_mob_grid_plan(plan: &Path, gx: i32, gy: i32, gz: i32) -> io::Result<()> {
+    let mut file = std::fs::OpenOptions::new().append(true).open(plan)?;
+    writeln!(file, "\nGrid type: bullet hopper anchored (Slowik complete build, original orientation)\nGrid dimensions: 880 x 15 x 560; orientation unchanged. The original Mob player column and candidate order are retained.\nStart lever: {}, {}, {}. Start on the original control platform at {:.1}, {}, {:.1}, switch this lever ON once and leave it ON. Then return to the reported Mob AFK position. The start lever is separate from the AFK position.\nAllow three natural autosaves after returning to AFK before checking the target action. The whole original controller, grid and inventories are retained; one white AFK support is added. No second detector or startup adapter is inserted.\nOther startup phases, view distances and normal-terrain operation require separate validation; a matching calculation does not prove a survival-built farm.", gx+872, gy+8, gz+279, gx as f64+873.5, gy+7, gz as f64+279.5)
+}
+
 fn warn_control_boundary(plan: &Path, region_x: i32, region_z: i32, view: i32) -> io::Result<()> {
     let mut file = std::fs::OpenOptions::new().append(true).open(plan)?;
     let (x, _, z) = control_position(region_x, region_z, view);
@@ -162,6 +129,7 @@ enum Mob {
     Zombie,
     Spider,
     Enderman,
+    Slime,
 }
 impl Mob {
     fn matches(self, weight: i32) -> bool {
@@ -172,6 +140,7 @@ impl Mob {
             Mob::Creeper => (300..400).contains(&weight),
             Mob::Enderman => (500..510).contains(&weight),
             Mob::Witch => (510..515).contains(&weight),
+            Mob::Slime => (400..500).contains(&weight),
         }
     }
     fn name(self) -> &'static str {
@@ -182,6 +151,7 @@ impl Mob {
             Mob::Zombie => "zombie",
             Mob::Spider => "spider",
             Mob::Enderman => "enderman",
+            Mob::Slime => "slime",
         }
     }
 }
@@ -198,6 +168,17 @@ struct Candidate {
     y_bound: i32,
 }
 
+// Chunk.getRandomWithSeed mixes Java int overflow before widening selected terms.
+fn slime_chunk(seed: i64, x: i32, z: i32) -> bool {
+    let mixed = seed
+        .wrapping_add(x.wrapping_mul(x).wrapping_mul(4987142) as i64)
+        .wrapping_add(x.wrapping_mul(5947611) as i64)
+        .wrapping_add((z.wrapping_mul(z) as i64).wrapping_mul(4392871))
+        .wrapping_add(z.wrapping_mul(389711) as i64)
+        ^ 987234911;
+    JavaRandom::new(mixed).next_int(10) == 0
+}
+
 fn candidate(
     seed: i64,
     rx: i32,
@@ -207,6 +188,7 @@ fn candidate(
     offset: (i32, i32),
     view: i32,
 ) -> Option<Candidate> {
+    let world_seed = seed;
     let seed = (rx as i64)
         .wrapping_mul(341873128712)
         .wrapping_add((rz as i64).wrapping_mul(132897987541))
@@ -264,6 +246,9 @@ fn candidate(
             return None;
         }
     }
+    if matches!(mob, Mob::Slime) && (y >= 40 || attempts.iter().any(|&(x,_,z)| !slime_chunk(world_seed,x.div_euclid(16),z.div_euclid(16)))) {
+        return None;
+    }
     Some(Candidate {
         region_x: rx,
         region_z: rz,
@@ -273,6 +258,159 @@ fn candidate(
         attempts,
         weight,
         y_bound,
+    })
+}
+
+// A region is visited once. Height order is the legacy first-result/Next order.
+fn mob_region_candidates(
+    seed: i64,
+    rx: i32,
+    rz: i32,
+    bound: i32,
+    auto: bool,
+    mob: Mob,
+    view: i32,
+) -> Vec<Candidate> {
+    let mut found: Vec<_> = (bound..=if auto { 256 } else { bound })
+        .step_by(16)
+        .filter_map(|b| candidate(seed, rx, rz, b, mob, (-456, -616 + (1 - view) * 16), view))
+        .filter(|c| {
+            c.attempts.iter().all(|&(x, y, z)| {
+                let dx = x as i64 - c.player.0 as i64;
+                let dy = y as i64 - c.player.1 as i64;
+                let dz = z as i64 - c.player.2 as i64;
+                dx * dx + dy * dy + dz * dz < 120 * 120
+            })
+        })
+        .collect();
+    found.sort_by_key(|c| std::cmp::Reverse(c.initial.1));
+    found
+}
+
+fn visit_mob_regions(mut visit: impl FnMut(i32, i32) -> bool, rx: i32, rz: i32, radius: i32) {
+    for distance in 0..=radius {
+        for dx in -distance..=distance {
+            let dz = distance - dx.abs();
+            for signed_z in if dz == 0 { vec![0] } else { vec![-dz, dz] } {
+                if !visit(rx + dx, rz + signed_z) {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+// Conditional primary target births in the first spawning chunk, averaged over
+// all 64 uniform three-pack length combinations. Hard, time6000, fresh chunks,
+// normal biome, no cap/world-spawn obstruction, and only the exported floors.
+fn first_chunk_spawn_units(c: &Candidate, mob: Mob, seed: i64) -> Option<u32> {
+    if c.initial.1<40 || matches!(mob,Mob::Slime) {return None;}
+    let mut total=0;
+    for a in 1..=4 {for b in 1..=4 {for d in 1..=4 {
+        let mut rng=mansion_reset_rng(seed,c.region_x,c.region_z);
+        let sx=rng.next_int(16);let sz=rng.next_int(16);let sy=rng.next_int(c.y_bound);
+        if (sx,sy,sz)!=(c.initial.0.rem_euclid(16),c.initial.1,c.initial.2.rem_euclid(16)) {return None;}
+        let mut spawned=0;
+        'packs: for length in [a,b,d] {
+            let (mut x,y,mut z)=c.initial;
+            let mut entry=None;
+            let mut initialized=false;
+            let mut baby=false;
+            for _ in 0..length {
+                x+=rng.next_int(6)-rng.next_int(6);
+                rng.next_int(1);rng.next_int(1);
+                z+=rng.next_int(6)-rng.next_int(6);
+                let dx=x as i64-c.player.0 as i64;
+                let dz=z as i64-c.player.2 as i64;
+                if dx*dx+dz*dz+1<24*24 {continue;}
+                let weight=*entry.get_or_insert_with(||rng.next_int(515));
+                if !c.attempts.contains(&(x,y,z)) {continue;}
+                rng.next(24); // Native placement yaw precedes getCanSpawnHere.
+                if (400..500).contains(&weight) {continue;} // Slime always fails Y>=40.
+                if weight<100 {
+                    if rng.next_int(100)==0 {return None;} // A jockey needs its own collision model.
+                    if !initialized && (rng.next(24) as f32/16777216.0)<0.1*0.125 {rng.next_int(5);}
+                } else if weight<200 {
+                    if weight>=195 {rng.next_int(6);} // Zombie-villager profession, before super.
+                    if !initialized {baby=(rng.next(24) as f32/16777216.0)<0.05;}
+                    if baby && (rng.next(24) as f32/16777216.0)>=0.05 && (rng.next(24) as f32/16777216.0)<0.05 {return None;}
+                }
+                initialized=true;
+                spawned+=1;
+                if mob.matches(weight) {total+=1;}
+                if spawned>=4 {break 'packs;}
+            }
+        }
+    }}}
+    Some(total)
+}
+
+fn mob_scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    if args.len() != 8 {
+        return Err("--mob-scan requires seed mob X Z radius minimum-bound view".into());
+    }
+    let seed = parse_seed(&args[1]);
+    let mob = parse_mob(&args[2])?;
+    let x: i32 = args[3].parse()?;
+    let z: i32 = args[4].parse()?;
+    let radius: i32 = args[5].parse()?;
+    let bound: i32 = args[6].parse()?;
+    let view: i32 = args[7].parse()?;
+    if !(0..=128).contains(&radius)
+        || !(16..=256).contains(&bound)
+        || bound % 16 != 0
+        || !(3..=32).contains(&view)
+        || x.unsigned_abs() > 29_000_000
+        || z.unsigned_abs() > 29_000_000
+    {
+        return Err("Invalid Mob scan bounds".into());
+    }
+    let total = 1 + 2 * radius * (radius + 1);
+    let mut visited = 0;
+    let mut count = 0;
+    // Writing through a fallible handle makes cancellation/broken pipes terminate cleanly.
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+    let mut error = None;
+    visit_mob_regions(
+        |rx, rz| {
+            for c in mob_region_candidates(seed, rx, rz, bound, true, mob, view) {
+                let dx = 2 * c.player.0 as i64 + 1 - 2 * x as i64;
+                let dz = 2 * c.player.2 as i64 + 1 - 2 * z as i64;
+                let a = c.attempts[0];
+                let attempts_json=c.attempts.iter().map(|p|format!("[{},{},{}]",p.0,p.1,p.2)).collect::<Vec<_>>().join(",");
+                let output=first_chunk_spawn_units(&c,mob,seed).map(|n|n.to_string()).unwrap_or_else(||"null".into());
+            if let Err(e) = writeln!(out, "{{\"kind\":\"candidate\",\"id\":\"{}:{}:{}\",\"region\":[{},{}],\"bound\":{},\"player\":[{:.1},{},{:.1}],\"target\":[{},{},{}],\"distance_squared_quarters\":{},\"output_spawn_units\":{},\"initial\":[{},{},{}],\"attempts\":[{}]}}", rx,rz,c.y_bound,rx,rz,c.y_bound,c.player.0 as f64+0.5,c.player.1,c.player.2 as f64+0.5,a.0,a.1,a.2,dx*dx+dz*dz,output,c.initial.0,c.initial.1,c.initial.2,attempts_json) {error=Some(e);return false;}
+            count += 1;
+            }
+            visited += 1;
+            if let Err(e)=writeln!(out,"{{\"kind\":\"enumeration\",\"visited\":{visited},\"total\":{total},\"found\":{count}}}").and_then(|_|out.flush()) {error=Some(e);return false;}
+            true
+        },
+        (x + 128).div_euclid(1280),
+        (z + 128).div_euclid(1280),
+        radius,
+    );
+    if let Some(e) = error {
+        return Err(e.into());
+    }
+    writeln!(
+        out,
+        "{{\"kind\":\"enumerated\",\"visited\":{visited},\"total\":{total},\"found\":{count}}}"
+    )?;
+    Ok(())
+}
+
+fn parse_mob(choice: &str) -> Result<Mob, Box<dyn std::error::Error>> {
+    Ok(match choice.to_ascii_lowercase().as_str() {
+        "1" | "witch" => Mob::Witch,
+        "2" | "creeper" => Mob::Creeper,
+        "3" | "skeleton" => Mob::Skeleton,
+        "4" | "zombie" => Mob::Zombie,
+        "5" | "spider" => Mob::Spider,
+        "6" | "enderman" => Mob::Enderman,
+        "7" | "slime" => Mob::Slime,
+        _ => return Err("Choose an available mob type".into()),
     })
 }
 
@@ -310,7 +448,22 @@ fn ore_quantity(rng: &mut JavaRandom, ore: &str, fortune: i32) -> i32 {
     base * (bonus + 1)
 }
 
-fn fortune_main(args: &[String], skip: usize) -> Result<(), Box<dyn std::error::Error>> {
+// Structured desktop enumeration uses the same eligibility branches as CLI exports.
+fn scan_progress(kind: &str, visited: i32, radius: i32) -> io::Result<()> {
+    let total=1+2*radius*(radius+1);
+    let mut out=io::stdout().lock();
+    writeln!(out,"{{\"kind\":\"{kind}\",\"visited\":{visited},\"total\":{total}}}")?;
+    out.flush()
+}
+fn scan_candidate(rx: i32, rz: i32, player: (i32,i32,i32), target: (i32,i32,i32), x: i32, z: i32) -> io::Result<()> {
+    let dx=2*player.0 as i64+1-2*x as i64;
+    let dz=2*player.2 as i64+1-2*z as i64;
+    let mut out=io::stdout().lock();
+    writeln!(out,"{{\"kind\":\"candidate\",\"id\":\"{rx}:{rz}:0\",\"region\":[{rx},{rz}],\"bound\":0,\"player\":[{:.1},{},{:.1}],\"target\":[{},{},{}],\"distance_squared_quarters\":{},\"output_spawn_units\":null}}",player.0 as f64+0.5,player.1,player.2 as f64+0.5,target.0,target.1,target.2,dx*dx+dz*dz)?;
+    out.flush()
+}
+
+fn fortune_main(args: &[String], skip: usize, scan: bool) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() != 11 {
         return Err("Fortune mode requires seed, ore, level, minimum drops, X, Z, radius, maximum advances, view distance and output directory".into());
     }
@@ -354,12 +507,14 @@ fn fortune_main(args: &[String], skip: usize) -> Result<(), Box<dyn std::error::
     let rz = (z + 128).div_euclid(1280);
     let mut found = None;
     let mut remaining = skip;
+    let mut visited = 0;
     'search: for distance in 0..=radius {
         for dx in -distance..=distance {
             let dz = distance - dx.abs();
             'region: for signed_z in if dz == 0 { vec![0] } else { vec![-dz, dz] } {
                 let (region_x, region_z) = (rx + dx, rz + signed_z);
-                let mining = control_position(region_x, region_z, view);
+                if scan { scan_progress("enumeration", visited, radius)?; visited += 1; }
+                let mining = bullet_control_position(region_x, region_z);
                 let local_seed = (region_x as i64)
                     .wrapping_mul(341873128712)
                     .wrapping_add((region_z as i64).wrapping_mul(132897987541))
@@ -372,6 +527,7 @@ fn fortune_main(args: &[String], skip: usize) -> Result<(), Box<dyn std::error::
                 for count in 0..=advances {
                     let drops = ore_quantity(&mut rng.clone(), &ore, level);
                     if drops >= target {
+                        if scan { scan_candidate(region_x, region_z, mining, mining, x, z)?; continue 'region; }
                         if remaining > 0 {
                             remaining -= 1;
                             continue 'region;
@@ -384,6 +540,7 @@ fn fortune_main(args: &[String], skip: usize) -> Result<(), Box<dyn std::error::
             }
         }
     }
+    if scan { scan_progress("enumerated", visited, radius)?; return Ok(()); }
     let (region_x, region_z, mining, count, drops) =
         found.ok_or("No matching region within the chosen radius and advance limit")?;
     let grid_x = region_x * 1280 - 112;
@@ -393,17 +550,17 @@ fn fortune_main(args: &[String], skip: usize) -> Result<(), Box<dyn std::error::
         return Err("Output files already exist; choose another directory".into());
     }
     std::fs::create_dir_all(path)?;
-    let grid = path.join("xcom-original-grid.schematic");
+    let grid = path.join("bullet-hopper-grid.schematic");
     let plan = path.join("rng-finder-plan.txt");
     if grid.exists() || plan.exists() {
         return Err("Output files already exist; choose another directory".into());
     }
     std::fs::write(
         &grid,
-        include_bytes!("../reference/xcom-shared-detector-grid.schematic"),
+        include_bytes!("../reference/bullet-hopper-grid.schematic"),
     )?;
-    std::fs::write(&plan, format!("Minecraft Java 1.12.2 Fortune-drop candidate (experimental)\nWorld seed: {seed}\nOre: {ore}; Fortune: {level}; requested minimum: {target}\nSearch center: {x}, {z}; radius: {radius} regions\nServer view distance: {view}\nMansion region: {region_x}, {region_z}\nSuggested mining/player position: {}, {}, {} (check terrain)\nModeled drop quantity: {drops} items from one ore\nModeled advances after reset: {count} unbounded nextInt calls\n\nGrid schematic: {}\nPlacement minimum corner (local 0,0,0): {grid_x}, 64, {grid_z}\nOrientation: unchanged\nAutosave detector approximate bounds: {}, 67, {} to {}, 71, {}\n\nAssumes an Overworld mansion-region world RNG reset, four nextInt calls, exactly {count} additional unbounded nextInt calls, no other world RNG calls before quantity selection, a normal Fortune harvest, and drops enabled. Redstone ore activation can consume world RNG before the harvest; quartz ore must be brought to the Overworld. Hopper/piston advance mechanisms need separate verification. XP and consecutive ore breaks are not modeled. The original loading grid, its calibration, and this mining setup have not been validated as a complete build. Test in a disposable 1.12.2 world.\n", mining.0, mining.1, mining.2, grid.display(), grid_x+194, grid_z+9, grid_x+206, grid_z+17))?;
-    warn_control_boundary(&plan, region_x, region_z, view)?;
+    std::fs::write(&plan, format!("Minecraft Java 1.12.2 Fortune-drop candidate (experimental)\nWorld seed: {seed}\nOre: {ore}; Fortune: {level}; requested minimum: {target}\nSearch center: {x}, {z}; radius: {radius} regions\nServer view distance: {view}\nMansion region: {region_x}, {region_z}\nSuggested mining/player position: {}, {}, {} (check terrain)\nModeled drop quantity: {drops} items from one ore\nModeled advances after reset: {count} unbounded nextInt calls\n\nGrid schematic: {}\nPlacement minimum corner (local 0,0,0): {grid_x}, 64, {grid_z}\nOrientation: unchanged\nAutosave detector approximate bounds: {}, 67, {} to {}, 71, {}\n\nAssumes an Overworld mansion-region world RNG reset, four nextInt calls, exactly {count} additional unbounded nextInt calls, no other world RNG calls before quantity selection, a normal Fortune harvest, and drops enabled. Redstone ore activation can consume world RNG before the harvest; quartz ore must be brought to the Overworld. Hopper/piston advance mechanisms need separate verification. XP and consecutive ore breaks are not modeled. The original loading grid, its calibration, and this mining setup have not been validated as a complete build. Test in a disposable 1.12.2 world.\n", mining.0 as f64 + 0.5, mining.1, mining.2 as f64 + 0.5, grid.display(), grid_x+194, grid_z+9, grid_x+206, grid_z+17))?;
+    bullet_grid_plan(&plan, grid_x, 64, grid_z)?;
     finish_detector_export(path)?;
     println!("Saved {} and {}", grid.display(), plan.display());
     Ok(())
@@ -431,6 +588,7 @@ fn portal_main(
     exact_advances: bool,
     tick_model: bool,
     required: usize,
+    scan: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if tick_model && exact_advances {
         return Err("Choose tick model or exact advances, not both".into());
@@ -457,11 +615,13 @@ fn portal_main(
     let (rx, rz) = ((x + 128).div_euclid(1280), (z + 128).div_euclid(1280));
     let mut found = None;
     let mut remaining = skip;
+    let mut visited = 0;
     'search: for distance in 0..=radius {
         for dx in -distance..=distance {
             let dz = distance - dx.abs();
             'region: for signed_z in if dz == 0 { vec![0] } else { vec![-dz, dz] } {
                 let (a, b) = (rx + dx, rz + signed_z);
+                if scan { scan_progress("enumeration", visited, radius)?; visited += 1; }
                 let position = if tick_model {
                     (a * 1280 - view * 16 - 24, 66, b * 1280 + 8)
                 } else {
@@ -479,6 +639,7 @@ fn portal_main(
                     if let Some((attempt, roll)) =
                         portal_tick_candidate(seed, a, b, rank, difficulty, required)
                     {
+                        if scan { scan_candidate(a, b, (position.0+16,position.1,position.2), (position.0,80,position.2), x, z)?; continue 'region; }
                         if remaining > 0 {
                             remaining -= 1;
                             continue 'region;
@@ -503,6 +664,7 @@ fn portal_main(
                     let mut target_rng = rng.clone();
                     if let Some((attempt, roll)) = portal_success(&mut target_rng, difficulty, required)
                     {
+                        if scan { scan_candidate(a, b, (position.0+16,position.1,position.2), (position.0,80,position.2), x, z)?; continue 'region; }
                         if remaining > 0 {
                             remaining -= 1;
                             continue 'region;
@@ -515,6 +677,7 @@ fn portal_main(
             }
         }
     }
+    if scan { scan_progress("enumerated", visited, radius)?; return Ok(()); }
     let (a, b, pos, count, attempt, roll) =
         found.ok_or("No matching region for the requested successful random ticks within the chosen radius and advance limit")?;
     let (gx, gz) = if tick_model {
@@ -590,9 +753,9 @@ fn portal_main(
     std::fs::write(&plan, text)?;
     let order = portal_tick_order(pos.0 + 16, pos.2, view);
     let mut file = std::fs::OpenOptions::new().append(true).open(&plan)?;
-    writeln!(file, "\nCONDITIONAL 1.12.2 CHUNK TICK ORDER\nFresh single non-spectator player list, all chunks initialized; player X/Z use the reported block centers (+0.5). X-major/Z-minor insertion order, chunk-center distance strictly <128 blocks. Old PigmanRNG Chunk Hash Order is for 1.8. Movement, other players, missing/uninitialized chunks and list history invalidate this fresh-list prediction. Tick rank is not an RNG advance count. See research/pigman-rng.md, RandomFT archive correction (2026-11-11).")?;
+    writeln!(file, "\nCONDITIONAL 1.12.2 CHUNK TICK ORDER\nFresh single non-spectator player list, all chunks initialized; player X/Z use the reported block centers (+0.5). X-major/Z-minor insertion order, chunk-center distance strictly <128 blocks. Old PigmanRNG Chunk Hash Order is for 1.8. Movement, other players, missing/uninitialized chunks and list history invalidate this fresh-list prediction. Tick rank is not an RNG advance count. See docs/MULTIPLE_TICKS.md.")?;
     if tick_model {
-        writeln!(file, "\nTICK MODEL BUILD CONDITIONS\nUse the reported player position. Establish the fresh single-player list by joining at this position after all other players have left; remain in the same position and keep view distance unchanged. Initialize the full view square first, then rejoin without moving.\nThe LAST mansion reset must occur in tickPending (scheduled repeater/block updates), after natural spawning and before updateBlocks/playerCheckLight. Player walking, login loading or a chest update is not this reset phase. Later chunk loads or scheduled RNG consumers invalidate the prediction. Verify the grid's actual last loaded chunk/reset region and pulse phase.\nKeep clear weather. Remove or replace RNG-consuming random-tick blocks in every preceding ticking chunk (all heights), and below the portal section in the target chunk. Grass, lava, crops, leaves and other portals can shift World.rand. The terrain collision scan does not check RNG-consumer clearance. Prevent freezing/block-update side effects too. Initialize lighting/chunks before the reset; no intervening generation or reseeds. Keep doMobSpawning=true and randomTickSpeed=3. The full portal section avoids needing the separate updateLCG state. Detector-driven repeated cycles are reproduced in prepared vanilla 1.12.2 worlds at server view distance 10. Other view distances, survival construction and RNG cleanup in normal terrain remain unverified. See research/experiments/pigman-afk-export/README.md.")?;
+        writeln!(file, "\nTICK MODEL BUILD CONDITIONS\nUse the reported player position. Establish the fresh single-player list by joining at this position after all other players have left; remain in the same position and keep view distance unchanged. Initialize the full view square first, then rejoin without moving.\nThe LAST mansion reset must occur in tickPending (scheduled repeater/block updates), after natural spawning and before updateBlocks/playerCheckLight. Player walking, login loading or a chest update is not this reset phase. Later chunk loads or scheduled RNG consumers invalidate the prediction. Verify the grid's actual last loaded chunk/reset region and pulse phase.\nKeep clear weather. Remove or replace RNG-consuming random-tick blocks in every preceding ticking chunk (all heights), and below the portal section in the target chunk. Grass, lava, crops, leaves and other portals can shift World.rand. The terrain collision scan does not check RNG-consumer clearance. Prevent freezing/block-update side effects too. Initialize lighting/chunks before the reset; no intervening generation or reseeds. Keep doMobSpawning=true and randomTickSpeed=3. The full portal section avoids needing the separate updateLCG state. Detector-driven repeated cycles are reproduced in prepared vanilla 1.12.2 worlds at server view distance 10. Other view distances, survival construction and RNG cleanup in normal terrain remain unverified. See docs/VALIDATION.md.")?;
     }
     for (index, &(cx, cz, list_index)) in order.iter().enumerate() {
         let target = if (cx, cz) == (pos.0.div_euclid(16), pos.2.div_euclid(16)) {
@@ -676,8 +839,8 @@ fn golem_player_chunks(view: i32) -> i32 {
     let mut count = 0;
     for x in -view..=view {
         for z in -view..=view {
-            let dx = x as f64 * 16.0 - 0.5;
-            let dz = z as f64 * 16.0 - 0.5;
+            let dx = x as f64 * 16.0 - 1.5;
+            let dz = z as f64 * 16.0 + 0.5;
             if dx * dx + dz * dz < 128.0 * 128.0 {
                 count += 1;
             }
@@ -931,7 +1094,7 @@ fn make_schematic(
     out
 }
 
-fn golem_main(args: &[String], skip: usize) -> Result<(), Box<dyn std::error::Error>> {
+fn golem_main(args: &[String], skip: usize, scan: bool) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() != 7 {
         return Err(
             "Golem mode requires seed, X, Z, radius, view distance and output directory".into(),
@@ -957,12 +1120,14 @@ fn golem_main(args: &[String], skip: usize) -> Result<(), Box<dyn std::error::Er
     let chunks = golem_player_chunks(view);
     let mut found = None;
     let mut remaining = skip;
+    let mut visited = 0;
     'search: for distance in 0..=radius {
         for dx in -distance..=distance {
             let dz = distance - dx.abs();
             'region: for signed_z in if dz == 0 { vec![0] } else { vec![-dz, dz] } {
                 let (region_x, region_z) = (rx + dx, rz + signed_z);
-                let player = control_position(region_x, region_z, view);
+                if scan { scan_progress("enumeration", visited, radius)?; visited += 1; }
+                let player = bullet_control_position(region_x, region_z);
                 if let Some(offset) = golem_candidate(seed, region_x, region_z, chunks) {
                     // Keep the 2x2 spawn footprint clear of the villager enclosure.
                     if offset.0 - 1 <= 2 && offset.0 >= -2 && offset.2 - 1 <= 2 && offset.2 >= -2 {
@@ -971,6 +1136,7 @@ fn golem_main(args: &[String], skip: usize) -> Result<(), Box<dyn std::error::Er
                     if village_schematic(offset).is_none() {
                         continue;
                     }
+                    if scan { scan_candidate(region_x, region_z, player, (player.0+32+offset.0,64+offset.1,player.2+offset.2), x, z)?; continue 'region; }
                     if remaining > 0 {
                         remaining -= 1;
                         continue 'region;
@@ -981,6 +1147,7 @@ fn golem_main(args: &[String], skip: usize) -> Result<(), Box<dyn std::error::Er
             }
         }
     }
+    if scan { scan_progress("enumerated", visited, radius)?; return Ok(()); }
     let (region_x, region_z, player, offset) =
         found.ok_or("No golem candidate in this search radius under the zero-advance model")?;
     let center = (player.0 + 32, 64, player.2);
@@ -998,7 +1165,7 @@ fn golem_main(args: &[String], skip: usize) -> Result<(), Box<dyn std::error::Er
         return Err("Output files already exist; choose another directory".into());
     }
     std::fs::create_dir_all(path)?;
-    let grid = path.join("xcom-original-grid.schematic");
+    let grid = path.join("bullet-hopper-grid.schematic");
     let village = path.join("golem-village.schematic");
     let plan = path.join("rng-finder-plan.txt");
     if grid.exists() || village.exists() || plan.exists() {
@@ -1006,7 +1173,7 @@ fn golem_main(args: &[String], skip: usize) -> Result<(), Box<dyn std::error::Er
     }
     std::fs::write(
         &grid,
-        include_bytes!("../reference/xcom-shared-detector-grid.schematic"),
+        include_bytes!("../reference/bullet-hopper-grid.schematic"),
     )?;
     let (village_bytes, material_counts) =
         village_schematic(offset).ok_or("Portal or villager housing conflicts with the village")?;
@@ -1014,8 +1181,8 @@ fn golem_main(args: &[String], skip: usize) -> Result<(), Box<dyn std::error::Er
     let village_path = village.display();
     let village_x = center.0 - 11;
     let village_z = center.2 - 14;
-    std::fs::write(&plan, format!("Minecraft Java 1.12.2 iron-golem candidate (experimental)\nWorld seed: {seed}\nSearch center: {x}, {z}; radius: {radius} regions\nServer view distance: {view}; modeled ticking chunks: {chunks}\nMansion region: {region_x}, {region_z}\nSuggested village center: {}, {}, {} (must be the actual registered center)\nPlayer position: {:.1}, {}, {:.1} (one non-spectator player; remain at this chunk position)\nModeled first spawn offset from village center: {}, {}, {}\nModeled first golem spawn block: {}, {}, {} (verify village radius and clearance)\nSuggested Nether portal search center: {}, {} (spawn X/Z scaled by 1/8 and truncated as in 1.12.2 Entity.changeDimension; build/verify a receiving portal nearby)\n\nVillage schematic: {village_path}\nVillage schematic minimum corner: {village_x}, 60, {village_z}\nVillage schematic dimensions: 23 x 13 x 29 blocks; orientation unchanged\nVillager design: 300 living adults, 100 single-occupant glass cells on each of three levels at center Y offsets -3, 0, +3. All cells are within the village count AABB and the modeled spawn/portal volume is reserved.\nRequired villager count: 300 counted villagers for capacity for 30 successful spawns between 30-tick golem-count refreshes (one success per tick target). `Village.tick` uses floor(villagers / 10): 30 villagers allow {}, 300 allow {}, 301-309 still allow {}, and 310 allow {}. Villagers are recounted every 20 ticks; keep all 300 alive and in the village AABB.\nVillage schematic material counts: stone={}, glass={}, wooden door blocks={} (24 doorways), obsidian={}, portal={}; villager entities=300.\nUse an importer that preserves schematic entities. WorldEdit 6.1 drops them; the desktop combined plan includes 300 `/summon` commands if needed, or bring 300 adults into the enclosed cells. Do not summon twice. The portal is a final-state blueprint: build/light the obsidian frame, then verify golems enter it and transfer to the receiving portal near the suggested Nether coordinates. Nether killing and collection are not included.\n\nGrid schematic: {}\nPlacement minimum corner (local 0,0,0): {grid_x}, 64, {grid_z}\nOrientation: unchanged\nAutosave detector approximate bounds: {}, 67, {} to {}, 71, {}\n\nBuild/conditions: vanilla Java 1.12.2; effective server view distance; Overworld; stable player position and no other players in that dimension; clear weather; doMobSpawning=false; randomTickSpeed=0; one village record in the Overworld VillageCollection; at least 21 valid registered wooden doors (24 are supplied); at least 300 live villagers inside the village AABB; and fewer cached golems than floor(villagers/10). Keep the 2x4x2 spawn volume clear of normal cubes, with a top-solid support below; the portal blocks are non-normal cubes. Verify door sky exposure, actual village center, terrain, and all 300 counts. Ensure no other village records are present; these tick even when distant. Keep all modeled chunks fully initialized.\nThe model follows the mansion-region reset, player-light draws, one nextInt(16) per modeled chunk, one village door-check draw, a passing nextInt(7000), then only the first spawn-position triple. Weather, other village ticks, chunk history, actual village state and failed spawn attempts can shift the stream. The stated gamerules suppress natural-mob and random-block RNG consumers; Village.tick still performs iron golem checks. A blocked first candidate can trigger up to nine more triples, which this candidate does not model. The terrain scan is base generation only. Neither the autosave reset cycle, portal transfer, spawn, nor the design's rate has been reproduced in vanilla gameplay. Test in a disposable 1.12.2 world.\n",center.0,center.1,center.2,player.0 as f64 + 0.5,player.1,player.2 as f64 + 0.5,offset.0,offset.1,offset.2,spawn.0,spawn.1,spawn.2,nether_target.0,nether_target.1,village_golem_limit(30),village_golem_limit(300),village_golem_limit(301),village_golem_limit(310),material_counts[0],material_counts[1],material_counts[2],material_counts[3],material_counts[4],grid.display(),grid_x+194,grid_z+9,grid_x+206,grid_z+17))?;
-    warn_control_boundary(&plan, region_x, region_z, view)?;
+    std::fs::write(&plan, format!("Minecraft Java 1.12.2 iron-golem candidate (experimental)\nWorld seed: {seed}\nSearch center: {x}, {z}; radius: {radius} regions\nServer view distance: {view}; modeled ticking chunks: {chunks}\nMansion region: {region_x}, {region_z}\nSuggested village center: {}, {}, {} (must be the actual registered center)\nPlayer position: {:.1}, {}, {:.1} (one non-spectator player; remain at this chunk position)\nModeled first spawn offset from village center: {}, {}, {}\nModeled first golem spawn block: {}, {}, {} (verify village radius and clearance)\nSuggested Nether portal search center: {}, {} (spawn X/Z scaled by 1/8 and truncated as in 1.12.2 Entity.changeDimension; build/verify a receiving portal nearby)\n\nVillage schematic: {village_path}\nVillage schematic minimum corner: {village_x}, 60, {village_z}\nVillage schematic dimensions: 23 x 13 x 29 blocks; orientation unchanged\nVillager design: 300 living adults, 100 single-occupant glass cells on each of three levels at center Y offsets -3, 0, +3. All cells are within the village count AABB and the modeled spawn/portal volume is reserved.\nRequired villager count: 300 counted villagers for capacity for 30 successful spawns between 30-tick golem-count refreshes (one success per tick target). `Village.tick` uses floor(villagers / 10): 30 villagers allow {}, 300 allow {}, 301-309 still allow {}, and 310 allow {}. Villagers are recounted every 20 ticks; keep all 300 alive and in the village AABB.\nVillage schematic material counts: stone={}, glass={}, wooden door blocks={} (24 doorways), obsidian={}, portal={}; villager entities=300.\nUse an importer that preserves schematic entities. WorldEdit 6.1 drops them; the desktop combined plan includes 300 `/summon` commands if needed, or bring 300 adults into the enclosed cells. Do not summon twice. The portal is a final-state blueprint: build/light the obsidian frame, then verify golems enter it and transfer to the receiving portal near the suggested Nether coordinates. Nether killing and collection are not included.\n\nGrid schematic: {}\nPlacement minimum corner (local 0,0,0): {grid_x}, 64, {grid_z}\nOrientation: unchanged\nAutosave detector approximate bounds: {}, 67, {} to {}, 71, {}\n\nBuild/conditions: vanilla Java 1.12.2; effective server view distance; Overworld; stable player position and no other players in that dimension; clear weather; doMobSpawning=false; randomTickSpeed=3 with the seed-cleanup blueprint applied; one village record in the Overworld VillageCollection; at least 21 valid registered wooden doors (24 are supplied); at least 300 live villagers inside the village AABB; and fewer cached golems than floor(villagers/10). Keep the 2x4x2 spawn volume clear of normal cubes, with a top-solid support below; the portal blocks are non-normal cubes. Verify door sky exposure, actual village center, terrain, and all 300 counts. Ensure no other village records are present; these tick even when distant. Keep all modeled chunks fully initialized.\nThe model follows the mansion-region reset, player-light draws, one nextInt(16) per modeled chunk, one village door-check draw, a passing nextInt(7000), then only the first spawn-position triple. Weather, other village ticks, chunk history, actual village state and failed spawn attempts can shift the stream. doMobSpawning=false suppresses natural spawning and portal random-tick spawn draws. randomTickSpeed remains 3: remove or replace RNG-consuming random-tick blocks throughout every modeled ticking chunk, at all heights, using the cleanup blueprint. Preserve the build and its reserved air; finish pending fluid/support updates before operating. Village.tick still performs iron golem checks. A missing or unapplied cleanup blueprint does not satisfy this model. A blocked first candidate can trigger up to nine more triples, which this candidate does not model. The terrain scan is base generation only. The reset/spawn mechanism has finite prepared-world validation, including randomTickSpeed=3 after seed cleanup. This does not certify arbitrary edited worlds, sustained output or Nether transfer. See docs/IRON_CLEANUP_RANDOM_TICKS.md. Test in a disposable 1.12.2 world.\n",center.0,center.1,center.2,player.0 as f64 + 0.5,player.1,player.2 as f64 + 0.5,offset.0,offset.1,offset.2,spawn.0,spawn.1,spawn.2,nether_target.0,nether_target.1,village_golem_limit(30),village_golem_limit(300),village_golem_limit(301),village_golem_limit(310),material_counts[0],material_counts[1],material_counts[2],material_counts[3],material_counts[4],grid.display(),grid_x+194,grid_z+9,grid_x+206,grid_z+17))?;
+    bullet_grid_plan(&plan, grid_x, 64, grid_z)?;
     finish_detector_export(path)?;
     println!(
         "Saved {}, {} and {}",
@@ -1041,6 +1208,12 @@ fn finish_detector_export(path: &Path) -> Result<(), Box<dyn std::error::Error>>
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments.first().is_some_and(|a| a=="--mob-scan") { return mob_scan(&arguments); }
+    let scan = if let Some(i)=arguments.iter().position(|a|a=="--candidate-scan") {arguments.remove(i);true} else {false};
+    let selected = if let Some(i)=arguments.iter().position(|a| a=="--mob-id") {
+        let id=arguments.get(i+1).ok_or("Missing Mob candidate ID")?.clone();
+        arguments.drain(i..=i+1); Some(id)
+    } else {None};
     let portal_requested = arguments.iter().any(|arg| arg == "--portal");
     let required = if let Some(i) = arguments.iter().position(|arg| arg == "--portal-successes") {
         if !portal_requested { return Err("--portal-successes is only valid in portal mode".into()); }
@@ -1083,13 +1256,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         0
     };
     if arguments.first().is_some_and(|arg| arg == "--fortune") {
-        return fortune_main(&arguments, skip);
+        return fortune_main(&arguments, skip, scan);
     }
     if arguments.first().is_some_and(|arg| arg == "--golem") {
-        return golem_main(&arguments, skip);
+        return golem_main(&arguments, skip, scan);
     }
     if arguments.first().is_some_and(|arg| arg == "--portal") {
-        return portal_main(&arguments, skip, exact_advances, tick_model, required);
+        return portal_main(&arguments, skip, exact_advances, tick_model, required, scan);
     }
     let mut view = 10;
     let mut min_players = 1;
@@ -1115,17 +1288,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if seed_text.is_empty() {
         return Err("A world seed is required".into());
     }
-    println!("Mob type: 1. Witch, 2. Creeper, 3. Skeleton, 4. Zombie, 5. Spider, 6. Enderman");
+    println!("Mob type: 1. Witch, 2. Creeper, 3. Skeleton, 4. Zombie, 5. Spider, 6. Enderman, 7. Slime (underground slime chunks)");
     let choice = prompt("Choose [1]: ", Some("1"))?;
-    let mob = match choice.to_ascii_lowercase().as_str() {
-        "1" | "witch" => Mob::Witch,
-        "2" | "creeper" => Mob::Creeper,
-        "3" | "skeleton" => Mob::Skeleton,
-        "4" | "zombie" => Mob::Zombie,
-        "5" | "spider" => Mob::Spider,
-        "6" | "enderman" => Mob::Enderman,
-        _ => return Err("Choose an available mob type".into()),
-    };
+    let mob = parse_mob(&choice)?;
     let x = number("Search near block X [0]: ", "0")?;
     let z = number("Search near block Z [0]: ", "0")?;
     let radius = number("Search radius in 80-chunk regions [25]: ", "25")?;
@@ -1141,44 +1306,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rz = (z + 128).div_euclid(1280);
     let mut found = None;
     let mut remaining = skip;
-    'search: for distance in 0..=radius {
-        for dx in -distance..=distance {
-            let dz = distance - dx.abs();
-            for signed_z in if dz == 0 { vec![0] } else { vec![-dz, dz] } {
-                for ox in [-456] {
-                    for oz in [-616 + (1 - view) * 16] {
-                        let bounds: Vec<i32> = if auto_height {
-                            (bound..=256).step_by(16).collect()
-                        } else {
-                            vec![bound]
-                        };
-                        let mut candidates: Vec<_> = bounds
-                            .into_iter()
-                            .filter_map(|b| {
-                                candidate(seed, rx + dx, rz + signed_z, b, mob, (ox, oz), view)
-                            })
-                            .collect();
-                        candidates.sort_by_key(|c| std::cmp::Reverse(c.initial.1));
-                        for c in candidates {
-                            // Leave margin for sub-block player movement and avoid immediate distance despawn.
-                            if c.attempts.iter().all(|&(x, y, z)| {
-                                let dx = x as i64 - c.player.0 as i64;
-                                let dy = y as i64 - c.player.1 as i64;
-                                let dz = z as i64 - c.player.2 as i64;
-                                dx * dx + dy * dy + dz * dz < 120 * 120
-                            }) {
-                                if remaining > 0 {
-                                    remaining -= 1;
-                                    continue;
-                                }
-                                found = Some(c);
-                                break 'search;
-                            }
-                        }
-                    }
-                }
-            }
+    if let Some(id)=selected {
+        let parts:Vec<i32>=id.split(':').map(str::parse).collect::<Result<_,_>>()?;
+        if parts.len()!=3 || (parts[0] as i64-rx as i64).abs()+(parts[1] as i64-rz as i64).abs()>radius as i64 {
+            return Err("Mob candidate ID lies outside this search".into());
         }
+        found=mob_region_candidates(seed,parts[0],parts[1],bound,auto_height,mob,view)
+            .into_iter().find(|c| c.y_bound==parts[2]);
+    } else {
+        visit_mob_regions(|rx,rz| {
+            for c in mob_region_candidates(seed,rx,rz,bound,auto_height,mob,view) {
+                if remaining>0 {remaining-=1;} else {found=Some(c);return false;}
+            }
+            true
+        },rx,rz,radius);
     }
     let c = found.ok_or(
         "No candidate found in this finite search; expand the radius or change the assumed Y bound",
@@ -1230,11 +1371,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Modeled hostile spawning threshold: {} at {min_players} player(s), {} at {max_players} player(s), assuming the complete sent-chunk square and no world-border restrictions. Actual counts and kill capacity are not modeled.", hostile_threshold(view, min_players), hostile_threshold(view, max_players));
     println!("This is a candidate, not a verified farm; verify loading order, biome, timing and the existing world.");
     let grid_x = c.region_x * 1280 - 112;
-    let grid_z = c.region_z * 1280 - 112;
-    let grid_y = 64.max(c.player.1 - 7);
+    let grid_z = c.region_z * 1280 - 80;
+    let grid_y = 0.max(c.player.1 - 7);
     println!("Source-grid placement candidate (UNTESTED): {grid_x}, {grid_y}, {grid_z}; orientation unchanged.");
     println!("Use these as the schematic's local minimum-corner coordinates (x,z increase across its footprint)." );
-    println!("The derived grid removes its obsolete detector. The connected export includes the Command sand detector, enable/priming routes and one AFK lever; use its combined placement plan. Reset timing remains conditional on the mode's recorded requirements.");
+    println!("The supplied Slowik grid includes its captured autosave circuitry and startup line. Use the separate original control platform and lever, then return to Mob AFK; allow three natural autosaves after returning. Actual mob outcomes remain conditional.");
     let dest = prompt(
         "Export the connected grid and this candidate plan? Directory [rng-output]: ",
         Some("rng-output"),
@@ -1244,14 +1385,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("Output files already exist; choose another directory".into());
     }
     std::fs::create_dir_all(path)?;
-    let grid = path.join("xcom-original-grid.schematic");
+    let grid = path.join("bullet-hopper-grid.schematic");
     let plan = path.join("rng-finder-plan.txt");
     if grid.exists() || plan.exists() {
         return Err("Output files already exist; choose another directory".into());
     }
     std::fs::write(
         &grid,
-        include_bytes!("../reference/xcom-shared-detector-grid.schematic"),
+        include_bytes!("../reference/bullet-hopper-grid.schematic"),
     )?;
     let attempts = c
         .attempts
@@ -1263,7 +1404,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::write(&plan, format!(
         "Minecraft Java 1.12.2 world-RNG candidate (experimental)\nWorld seed: {seed}\nTarget: {}\nMansion region: {}, {}\nSearch center: {}, {}; radius: {} regions\nServer view distance: {view} chunks\nPlayer range: {min_players}..{max_players} (all non-spectators at the exact player position; no other players in this dimension)\nModeled hostile spawning threshold: {} at {min_players} player(s), {} at {max_players} player(s), assuming a complete sent-chunk square and no world-border restrictions. This is a spawning threshold, not a guaranteed maximum mob count.\nAssumed Y bound: {bound}\nPlayer position: {}, {}, {}\nFirst eligible chunk: {}, {}\nInitial random block: {}, {}, {}\nModeled spawn-attempt positions (not terrain-checked; floor blocks would be at y-1):\n{}\n\nKill-zone planning: the modeled players share this one set of spawn attempts; no separate zones or kill mechanism are designed. Actual mob counts, spawn-proofing, kill capacity and rates are not calculated.\n\nGrid schematic: {}\nPlacement minimum corner (local 0,0,0): {}, {grid_y}, {}\nOrientation: unchanged\nAutosave detector approximate bounds: {}, {}, {} to {}, {}, {}\n\nThe plan assumes a complete sent-chunk square, a freshly sized Java 8 HashSet, normal-biome hostile spawn weights, and no intervening world-RNG calls. The blue control platform and detector chunk are within the modeled player view square; farther grid rows are outside. Actual chunk height, biome, world spawn distance, mob cap, previous player/chunk history, terrain, and reset timing can change the result. The 900-game-tick grid cycle, calibration, survival feasibility, and predicted mob result have not been validated as a complete build. Test in a disposable world.\n",
         mob.name(), c.region_x, c.region_z, x, z, radius, hostile_threshold(view, min_players), hostile_threshold(view, max_players),
-        c.player.0, c.player.1, c.player.2, c.first_chunk.0, c.first_chunk.1,
+        c.player.0 as f64 + 0.5, c.player.1, c.player.2 as f64 + 0.5, c.first_chunk.0, c.first_chunk.1,
         c.initial.0, c.initial.1, c.initial.2, attempts, grid.display(), grid_x, grid_z,
         grid_x + 194, grid_y + 3, grid_z + 9, grid_x + 206, grid_y + 7, grid_z + 17
     ))?;
@@ -1272,7 +1413,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         c.initial.0, bound - 2, c.initial.2)?;
     writeln!(std::fs::OpenOptions::new().append(true).open(&plan)?,
         "\nMob roof: opaque bottom stone slabs at y={}; 15-block overhang around the sampled column and all modeled attempts; three clear blocks below. The roof stays below the height-control stone so the modeled Y bound remains {bound}. Bottom slabs prevent roof-top spawns and do not random tick. Clear the reported body/headroom before a non-air paste, including old glass spawn guards. Later pack attempts are conditional on pack length and earlier spawn initialization; only the first attempt has an unchanged call prefix.", c.initial.1 + 3)?;
-    warn_control_boundary(&plan, c.region_x, c.region_z, view)?;
+    if matches!(mob,Mob::Slime) {
+        let mut file=std::fs::OpenOptions::new().append(true).open(&plan)?;
+        writeln!(file,"\nSlime variant: underground slime chunks only; all conditional target chunks pass Chunk.getRandomWithSeed. Spawn Y must be below 40. Use a normal biome with the inspected 515-weight list, not swamp/other replacement lists. Non-Peaceful difficulty required. Entity RNG nextInt(10) gate and size selection are uncontrolled; sizes 1/2/4 remain conditional. Clearance reserves the largest 2.04-block body (3x3x3 cells). Flat-world extra gate, collision, mob cap, pack length and initialization still apply. Production not estimated; no size control, slimeball yield or survival feasibility is promised.")?;
+    }
+    {
+        let mut file=std::fs::OpenOptions::new().append(true).open(&plan)?;
+        if let Some(quarters)=first_chunk_spawn_units(&c,mob,seed) {
+            writeln!(file,"\nModeled output estimate: {:.4} primary target mobs per aligned first-chunk sweep, averaging all64 uniform three-pack length combinations. Assumes Hard difficulty, time6000, fresh chunks, normal-biome spawn list, empty exported floors, dark air, no cap/world-spawn obstruction, no intervening RNG consumers, and the modeled reset. It excludes other chunks, secondary riders, sustained farm operation and items/hour. Candidate states needing an unmodeled jockey branch or unsupported species/height are unranked.",quarters as f64/64.0)?;
+        } else {writeln!(file,"\nModeled output estimate: unavailable for this species, height or initialization branch. No hourly production estimate is supplied.")?;}
+    }
+
+    anchored_mob_grid_plan(&plan, grid_x, grid_y, grid_z)?;
     finish_detector_export(path)?;
     println!("Saved {} and {}. The connected schematic preserves the loading grid; its calibration and the predicted gameplay result remain experimental.", grid.display(), plan.display());
     Ok(())
@@ -1281,6 +1433,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_first_chunk_output_reference() {
+        for line in include_str!("../tests/mob-output-native.tsv").lines() {
+            let p:Vec<_>=line.split_whitespace().collect();
+            let mob=parse_mob(p[0]).unwrap();let seed=p[1].parse().unwrap();
+            let c=candidate(seed,p[2].parse().unwrap(),p[3].parse().unwrap(),p[4].parse().unwrap(),mob,(-456,-760),10).unwrap();
+            assert_eq!(first_chunk_spawn_units(&c,mob,seed),Some(p[5].parse().unwrap()),"{line}");
+        }
+        let c=candidate(7480190280633614536,2,1,64,Mob::Witch,(-456,-760),10).unwrap();
+        assert_eq!(first_chunk_spawn_units(&c,Mob::Witch,7480190280633614536),None);
+    }
+    #[test]
+    fn native_slime_chunk_reference_and_candidate() {
+        for line in include_str!("../tests/slime-chunks.tsv").lines() {
+            let p:Vec<&str>=line.split_whitespace().collect();
+            assert_eq!(slime_chunk(p[0].parse().unwrap(),p[1].parse().unwrap(),p[2].parse().unwrap()),p[3]=="0", "{line}");
+        }
+        let c=mob_region_candidates(12345,-4,-1,16,true,Mob::Slime,10);
+        assert_eq!(c[0].y_bound,64);
+        assert_eq!(c[0].attempts[0],(-5049,26,-1610));
+        assert!(c.iter().all(|c| c.initial.1<40));
+        assert!(mob_region_candidates(12345,0,0,16,true,Mob::Slime,10).is_empty());
+    }
+    #[test]
+    fn mob_region_walk_is_complete_unique_and_legacy_ordered() {
+        let mut regions=Vec::new();
+        visit_mob_regions(|x,z|{regions.push((x,z));true},0,0,2);
+        assert_eq!(&regions[..5],&[(0,0),(-1,0),(0,-1),(0,1),(1,0)]);
+        assert_eq!(regions.len(),13);
+        let unique:std::collections::HashSet<_>=regions.iter().collect();
+        assert_eq!(unique.len(),regions.len());
+        let mut count=0;
+        visit_mob_regions(|_,_|{count+=1;false},0,0,128);
+        assert_eq!(count,1);
+    }
     #[test]
     fn java_random_values() {
         let mut r = JavaRandom::new(0);
@@ -1378,6 +1565,15 @@ mod tests {
     fn first_chunk_reference() {
         assert_eq!(first_spawn_chunk(32, 32, 10), (31, 38));
     }
+    #[test]
+    fn original_witch_location_is_independent_of_grid_orientation() {
+        let c = candidate(7480190280633614536, 2, 1, 224, Mob::Witch, (-456, -760), 10).unwrap();
+        assert_eq!(c.player, (2616, 175, 1032));
+        assert_eq!(c.first_chunk, (161, 68));
+        assert_eq!(c.initial, (2585, 174, 1100));
+        assert_eq!(c.attempts, [(2582,174,1100),(2585,174,1105),(2585,174,1104),(2584,174,1103)]);
+    }
+
     #[test]
     fn java_8_view_distance_reference() {
         for (view, expected) in [
@@ -1481,9 +1677,12 @@ mod tests {
     }
     #[test]
     fn golem_java_reference() {
-        assert_eq!(golem_player_chunks(10), 195);
+        assert_eq!(golem_player_chunks(10), 200);
+        assert_eq!(golem_player_chunks(20), 200);
+        assert_eq!(bullet_control_position(2, 2), (3321, 71, 2727));
         assert_eq!(golem_candidate(12345, 0, -5, 195), Some((4, -1, 3)));
         assert_eq!(golem_candidate(12345, 0, 0, 195), None);
+        assert_eq!(golem_candidate(12345, -18, 40, 200), Some((-6, 0, -7)));
     }
 
     #[test]

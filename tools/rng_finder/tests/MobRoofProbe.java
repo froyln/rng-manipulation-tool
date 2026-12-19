@@ -14,8 +14,9 @@ public class MobRoofProbe {
  private static final java.io.PrintStream OUT=System.out, ERR=System.err;
  static class RoofWorld extends World {
   Map<Long,Chunk> chunks=new HashMap<>();
-  RoofWorld() {
-   super(null,new WorldInfo(new WorldSettings(12345,GameType.SURVIVAL,false,false,WorldType.DEFAULT),"roof"),new WorldProviderSurface(),new Profiler(),false);
+  RoofWorld() {this(12345);}
+  RoofWorld(long seed) {
+   super(null,new WorldInfo(new WorldSettings(seed,GameType.SURVIVAL,false,false,WorldType.DEFAULT),"roof"),new WorldProviderSurface(),new Profiler(),false);
    provider.setWorld(this);chunkProvider=createChunkProvider();mapStorage=new MapStorage(null);worldInfo.setDifficulty(EnumDifficulty.HARD);worldInfo.setWorldTime(6000);
    for(int x=-4;x<=4;x++)for(int z=-4;z<=4;z++)chunks.put(ChunkPos.asLong(x,z),new Chunk(this,x,z));
   }

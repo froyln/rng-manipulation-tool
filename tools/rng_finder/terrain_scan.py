@@ -1,9 +1,14 @@
 """Conservative collision scan using the local decompiled vanilla 1.12.2 generator."""
 import os
+import json
 import re
 import struct
 import subprocess
 import tempfile
+import contextlib
+import contextvars
+import queue
+import threading
 from collections import defaultdict
 from pathlib import Path
 
@@ -15,6 +20,74 @@ MCP = GRADLE_CACHE / 'minecraft/net/minecraft/minecraft/1.12.2/stable/39'
 DEPS = GRADLE_CACHE / 'modules-2/files-2.1'
 SCANNER = TOOL_DIR / 'TerrainScan.java'
 CLASS_DIR = TOOL_DIR / 'target' / 'terrain-scan'
+_SESSION = contextvars.ContextVar('terrain_session', default=None)
+
+
+class ScannerSession:
+    """Reuse JVM bootstrap/JIT only; Java constructs a fresh world for every scan."""
+    def __init__(self):
+        self.process = None
+        self.errors = None
+        self.completed = queue.Queue()
+
+    def execute(self, classpath, arguments):
+        if any('\t' in argument or '\n' in argument for argument in arguments):
+            raise ValueError('Terrain scanner paths cannot contain tabs or newlines.')
+        if self.process is None:
+            self.errors = tempfile.TemporaryFile(mode='w+')
+            self.process = subprocess.Popen(
+                ['java', '-cp', classpath, 'TerrainScan', '--session'],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors, text=True)
+            def drain():
+                for line in self.process.stdout:
+                    if 'RNG_TERRAIN_DONE_' in line:
+                        self.completed.put(line.rstrip().endswith('RNG_TERRAIN_DONE_OK'))
+                self.completed.put(False)
+            self.reader = threading.Thread(target=drain, daemon=True)
+            self.reader.start()
+        try:
+            self.process.stdin.write('\t'.join(arguments) + '\n')
+            self.process.stdin.flush()
+            successful = self.completed.get(timeout=120)
+        except (queue.Empty, BrokenPipeError):
+            self.close()
+            raise RuntimeError('Terrain scanner session stopped or exceeded 120 seconds.') from None
+        if not successful:
+            self.errors.seek(0, 2)
+            size = self.errors.tell()
+            self.errors.seek(max(0, size - 1800))
+            raise RuntimeError('Vanilla terrain scan failed: ' + self.errors.read())
+
+    def close(self):
+        if self.process is not None:
+            try:
+                self.process.stdin.close()
+            except (BrokenPipeError, OSError):
+                pass
+            try:
+                self.process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                self.process.terminate()
+                try:
+                    self.process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    self.process.kill()
+                    self.process.wait()
+            self.reader.join(timeout=1)
+            self.process.stdout.close()
+            self.errors.close()
+            self.process = None
+
+
+@contextlib.contextmanager
+def session():
+    scanner = ScannerSession()
+    token = _SESSION.set(scanner)
+    try:
+        yield scanner
+    finally:
+        scanner.close()
+        _SESSION.reset(token)
 
 
 def _classpath():
@@ -24,10 +97,30 @@ def _classpath():
     binary = MCP / 'minecraftBin-1.12.2.jar'
     if not binary.is_file() or not DEPS.is_dir():
         raise RuntimeError('Terrain scan needs the local MCP 1.12.2 source workspace; see the RNG finder README.')
-    return str(binary) + os.pathsep + os.pathsep.join(str(p) for p in DEPS.rglob('*.jar'))
+    # Put the 1.12.2 dependencies before unrelated versions in shared Gradle caches.
+    profile = json.loads((TOOL_DIR / 'examples/ref02-native-profile.json').read_text())
+    preferred = [GRADLE_CACHE / Path(row['path']).relative_to('gradle-home/caches')
+                 for row in profile['ordered_classpath'][1:]]
+    preferred.extend(sorted((DEPS / "commons-io/commons-io/2.5").glob("*/*.jar")))
+    paths = dict.fromkeys([binary, *preferred, *sorted(DEPS.rglob('*.jar'))])
+    return os.pathsep.join(str(p) for p in paths if p.is_file())
 
 
-def scan(schematic, plan):
+def prepare_scanner():
+    CLASS_DIR.mkdir(parents=True, exist_ok=True)
+    cp = _classpath()
+    compiled = CLASS_DIR / 'TerrainScan.class'
+    if not compiled.is_file() or compiled.stat().st_mtime < SCANNER.stat().st_mtime:
+        javac = subprocess.run(['javac', '-proc:none', '-cp', cp, '-d', str(CLASS_DIR), str(SCANNER)],
+                               text=True, capture_output=True, timeout=120)
+        if javac.returncode:
+            raise RuntimeError('Could not compile the vanilla terrain scanner: ' + javac.stderr[-1800:])
+    return cp
+
+
+def scan(schematic, plan, max_clearance=0, *, generated_only=False):
+    if not isinstance(max_clearance, int) or not 0 <= max_clearance <= 1_000_000:
+        raise ValueError('Maximum terrain clearance must be 0–1000000 blocks.')
     root = read_nbt(schematic)
     corner = tuple(map(int, re.search(
         r'Combined schematic minimum corner: (-?\d+), (-?\d+), (-?\d+)', plan).groups()))
@@ -45,8 +138,8 @@ def scan(schematic, plan):
     attempts = re.search(r'Modeled spawn-attempt positions.*?:\n(.*?)\n\n', plan, re.S)
     if attempts:
         mob = re.search(r'^Target: (\w+)', plan, re.M).group(1)
-        headroom = 3 if mob == 'enderman' else 1 if mob == 'spider' else 2
-        radius = 1 if mob == 'spider' else 0
+        headroom = 3 if mob in ('enderman', 'slime') else 1 if mob == 'spider' else 2
+        radius = 1 if mob in ('spider', 'slime') else 0
         for _, x, y, z in re.findall(r'(\d+)\.\s*(-?\d+),\s*(-?\d+),\s*(-?\d+)', attempts.group(1)):
             required_air.update((int(x)+dx, int(y)+dy, int(z)+dz) for dx in range(-radius,radius+1)
                                 for dz in range(-radius,radius+1) for dy in range(headroom))
@@ -77,31 +170,72 @@ def scan(schematic, plan):
         x, y, z = map(int, control.groups())
         point_set.update((x, yy, z) for yy in range(y + 1, 256))
     points = sorted(point_set)
-    CLASS_DIR.mkdir(parents=True, exist_ok=True)
-    cp = _classpath()
-    compiled = CLASS_DIR / 'TerrainScan.class'
-    if not compiled.is_file() or compiled.stat().st_mtime < SCANNER.stat().st_mtime:
-        javac = subprocess.run(['javac', '-proc:none', '-cp', cp, '-d', str(CLASS_DIR), str(SCANNER)],
-                               text=True, capture_output=True, timeout=120)
-        if javac.returncode:
-            raise RuntimeError('Could not compile the vanilla terrain scanner: ' + javac.stderr[-1800:])
+    profile = None
+    if generated_only:
+        import generated_runtime
+        try:
+            profile = (generated_runtime.selected(slime=True) if re.search(r'^Target: slime$', plan, re.M)
+                       else generated_runtime.selected())
+        except (OSError, ValueError) as error:
+            raise RuntimeError('Generated terrain clearance unavailable: ' + str(error)) from error
+        # The standalone distribution runs the existing MCP scanner for base terrain.
+        # Invalid explicit bindings still fail above. No clearance check is skipped.
+    cp = None if profile else prepare_scanner()
     with tempfile.TemporaryDirectory(prefix='rng-terrain-') as temp:
         source, result = Path(temp) / 'points.bin', Path(temp) / 'result.bin'
         with source.open('wb') as f:
             for point in points:
                 f.write(struct.pack('>iii', *point))
         seed = int(re.search(r'World seed: (-?\d+)', plan).group(1))
-        java = subprocess.run(['java', '-cp', str(CLASS_DIR) + os.pathsep + cp, 'TerrainScan',
-                               str(seed), str(source), str(result)], text=True, capture_output=True, timeout=180)
-        if java.returncode:
-            raise RuntimeError('Vanilla terrain scan failed: ' + java.stderr[-1800:])
-        data = result.read_bytes()
+        biome_args = []
+        if re.search(r'^Target: slime$', plan, re.M):
+            if not attempts:
+                raise ValueError('Slime biome eligibility requires explicit nonempty modeled spawn-attempt coordinates.')
+            targets = [tuple(map(int, match[1:])) for match in re.findall(
+                r'(\d+)\.\s*(-?\d+),\s*(-?\d+),\s*(-?\d+)', attempts.group(1))]
+            if not targets:
+                raise ValueError('Slime biome eligibility requires explicit nonempty modeled spawn-attempt coordinates.')
+            biome_file = Path(temp) / 'slime-biome-targets.bin'
+            biome_file.write_bytes(b''.join(struct.pack('>iii', *p) for p in targets))
+            biome_args = [str(biome_file)]
+        if max_clearance:
+            biome_args = (biome_args or ['-']) + [str(max_clearance)]
+        arguments = [str(seed), str(source), str(result)] + biome_args
+        if profile:
+            if biome_args and biome_args[0] != '-':
+                try:
+                    data = generated_runtime.clearance(profile, seed, points, max_clearance, biome_targets=targets)
+                except (OSError, ValueError) as error:
+                    raise RuntimeError('Slime biome eligibility unavailable: ' + str(error)) from error
+            else:
+                data = generated_runtime.clearance(profile, seed, points, max_clearance)
+        else:
+            classpath = str(CLASS_DIR) + os.pathsep + cp
+            scanner = _SESSION.get()
+            if scanner is not None:
+                scanner.execute(classpath, arguments)
+            else:
+                java = subprocess.run(['java', '-cp', classpath, 'TerrainScan'] + arguments,
+                                      text=True, capture_output=True, timeout=120)
+                if java.returncode:
+                    raise RuntimeError('Vanilla terrain scan failed: ' + java.stderr[-1800:])
+            data = result.read_bytes()
     count = struct.unpack_from('>i', data)[0]
+    if count == -2:
+        target = struct.unpack_from('>iii', data, 4)
+        return False, f'Slime biome check rejected {target}: generated spawn list differs from the modeled normal-biome 515-weight list. Swamp and replacement lists are unsupported.'
     if count == -1:
         hit_index, = struct.unpack_from('>i', data, 4)
         block = data[8]
         return False, (f'Seed terrain scan (vanilla 1.12.2 default terrain, structures enabled) rejected this candidate at the first non-structure obstruction: '
                        f'block ID {block} at {points[hit_index]}. Scan stopped early; no schematic from this candidate is offered.')
+    if count in (-3, -4):
+        hit_index, = struct.unpack_from('>i', data, 4)
+        block = data[8]
+        hits, = struct.unpack_from('>i', data, 9)
+        reason = ('unremovable bedrock' if count == -4 else
+                  f'more than {max_clearance} terrain blocks need clearing (at least {hits})')
+        return False, f'Terrain clearance rejected: {reason}; block ID {block} at {points[hit_index]}. Scan stopped early.'
     if count != len(points):
         raise RuntimeError('Terrain scan returned an incomplete block list.')
     ids = data[4:4 + count]
@@ -139,10 +273,20 @@ def scan(schematic, plan):
                      or not any(box[0] <= point[0] <= box[3] and box[1] <= point[1] <= box[4] and box[2] <= point[2] <= box[5]
                                 for box in structure_cells[(point[0] // 16, point[1] // 16, point[2] // 16)]))]
     summary = [f"Seed terrain scan (vanilla 1.12.2 default terrain, structures enabled): {len(points)} schematic blocks checked."]
+    if re.search(r'^Target: slime$', plan, re.M):
+        summary.append('Slime biome check: every target uses the modeled normal-biome 515-weight list in base generation.')
     summary.append('Population decoration, scheduled fluid ticks, and prior chunk-generation history are not reproduced by this scan.')
     if terrain_hits:
-        summary.append(f'{len(terrain_hits)} schematic blocks intersect generated terrain; this candidate is rejected.')
-        summary.extend(f'  block ID {block} at {point}' for point, block in terrain_hits[:12])
+        if any(block in (7, 255) for _, block in terrain_hits):
+            return False, 'Terrain clearance rejected: unremovable bedrock or a position outside the 1.12 build height.'
+        if len(terrain_hits) > max_clearance:
+            summary.append(f'{len(terrain_hits)} schematic blocks intersect generated terrain; this candidate is rejected. Clearance limit: {max_clearance} blocks.')
+            summary.extend(f'  block ID {block} at {point}' for point, block in terrain_hits[:12])
+        else:
+            summary.append(f'Terrain clearance required: remove or drain {len(terrain_hits)} generated terrain blocks before building. No terrain is removed by export.')
+            summary.append('Clear every coordinate below, then build the schematic at its exact reported height. Contain fluids; flowing blocks can refill cleared cells. This count covers scanned obstructions only, not all excavation or RNG-consumer cleanup.')
+            summary.extend(f'  clear block ID {block} at {point}' for point, block in terrain_hits)
+    summary.append(f'Terrain clearance blocks: {len(terrain_hits)}')
     if touching:
         summary.append(f'{len(touching)} generated structure bounds intersect the schematic volume (including air); inspect these before placement:')
         summary.extend(f'  {name}: {box[0]}, {box[1]}, {box[2]} to {box[3]}, {box[4]}, {box[5]}' for name, box in touching)
@@ -151,7 +295,7 @@ def scan(schematic, plan):
         summary.extend(f'  {name}: {box[0]}, {box[1]}, {box[2]} to {box[3]}, {box[4]}, {box[5]}' for name, box, _ in nearby)
     if not terrain_hits and not touching:
         summary.append('No terrain or generated-structure-bounds collision found in the scanned model.')
-    return not terrain_hits, '\n'.join(summary)
+    return len(terrain_hits) <= max_clearance, '\n'.join(summary)
 
 
 def mark_structures(schematic, report):

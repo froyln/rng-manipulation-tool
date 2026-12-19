@@ -14,6 +14,11 @@ import desktop_worker as worker
 
 
 class DesktopWorkerTests(unittest.TestCase):
+    def test_removed_nether_actions_are_rejected(self):
+        for task in ('forecast', 'restore', 'run'):
+            with self.subTest(task=task), self.assertRaisesRegex(ValueError, 'Unknown desktop action'):
+                worker.run(dict(action='nether', task=task, values={}))
+
     def test_validation(self):
         values = dict(seed='hello', x='0', z='0', radius='25', view='10', difficulty='3',
                       successes='3/3', advances='999', exact=False, exclude_region=['-1', '2'])
@@ -45,6 +50,34 @@ class DesktopWorkerTests(unittest.TestCase):
                 self.assertEqual((destination/backend.PLAN_NAME).read_text(),plan)
                 with self.assertRaises(FileExistsError):worker.export_files(source,destination)
                 self.assertEqual((destination/'rng-combined.litematic').read_bytes(),data)
+
+    def test_mob_clearance_limit_and_export_requirement(self):
+        values=dict(seed='12345',x='0',z='0',radius='0',view='10',mob='witch',bound='64',players_min='1',players_max='1')
+        self.assertEqual(worker.validate('Mob',values)['max_clearance'],'1000')
+        for limit in ('0','1000','1000000'):
+            self.assertEqual(worker.validate('Mob',dict(values,max_clearance=limit))['max_clearance'],limit)
+        for limit in ('-1','1000001','1.5',''):
+            with self.assertRaises(worker.InputError):worker.validate('Mob',dict(values,max_clearance=limit))
+        warning='Terrain clearance required: remove or drain 1000 generated terrain blocks before building.'
+        self.assertIn(warning,worker.summary(warning)['requirements'])
+        overlay='Terrain removal overlay: 1000 exact red-concrete markers in separate Terrain_Clearance subregions.'
+        instruction='Terrain_Clearance subregions are PREVIEW ONLY. Disable them before placing the farm.'
+        summary=worker.summary('Litematic placement origin: -32, 64, -16 (unchanged farm anchor)\n'+overlay+'\n'+instruction)
+        self.assertEqual(summary['coordinates'][0]['xyz'],['-32','64','-16'])
+        self.assertEqual(summary['requirements'],[overlay,instruction])
+
+    def test_anchored_start_coordinates_and_portal_requirement(self):
+        portal = 'Original grid portal strip: X=3324, Y=175, Z=1478..1480.'
+        plan = ('Grid type: bullet hopper anchored\n'
+                'Player position: 2616.5, 175, 1032.5\n'
+                'First use the separate original grid control platform at 3321.5, 175, 1479.5.\n'
+                + portal + '\n')
+        result = worker.summary(plan)
+        self.assertEqual(result['coordinates'], [
+            dict(label='Player / AFK', xyz=['2616.5', '175', '1032.5']),
+            dict(label='Start platform', xyz=['3321.5', '175', '1479.5'])])
+        self.assertIn(portal, result['requirements'])
+        self.assertEqual(len(worker.summary(plan.replace(' anchored', ''))['coordinates']), 1)
 
     def test_partial_export_rolls_back_only_new_files(self):
         with tempfile.TemporaryDirectory() as temp:

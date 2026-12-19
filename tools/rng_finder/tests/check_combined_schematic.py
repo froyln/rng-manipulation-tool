@@ -9,12 +9,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import backend as gui
 from combine import read_nbt, placement, startup_marks, tile_startup_marks
 from terrain_scan import _classpath
-gui.scan_terrain = lambda *_: (True, 'Terrain scan stubbed for schematic-construction checks.')
+gui.scan_terrain = lambda *_, **kwargs: (True, 'Terrain scan stubbed for schematic-construction checks.')
 
 values = dict(seed='12345', x='0', z='0', radius='128', view='10')
 data, plan = gui.calculate_golem(values)
 combined = read_nbt(data)
-reference = read_nbt((Path(__file__).resolve().parents[1] / 'reference/xcom-shared-detector-grid.schematic').read_bytes())
+reference = read_nbt((Path(__file__).resolve().parents[1] / 'reference/bullet-hopper-grid.schematic').read_bytes())
 start = tuple(map(int, re.search(r'Combined schematic minimum corner: (-?\d+), (-?\d+), (-?\d+)', plan).groups()))
 grid = placement(plan, 'Grid component within combined schematic:')
 delta = tuple(grid[i] - start[i] for i in range(3))
@@ -23,7 +23,7 @@ rw, rh, rd = (reference[k][1] for k in ('Width','Height','Length'))
 from autosave import detector_marks
 player_match=re.search(r'Player position: (-?[\d.]+), (-?[\d.]+), (-?[\d.]+)',plan)
 player_pos=tuple(math.floor(float(v)) for v in player_match.groups())
-allowed={tuple(m[:3]):tuple(m[3:]) for m in detector_marks(player_pos,grid,10,False)}
+allowed={}
 for y in range(rh):
     for z in range(rd):
         src = (y*rd+z)*rw
@@ -36,7 +36,7 @@ for y in range(rh):
                 assert before==(0,0) and after==allowed[(grid[0]+x,grid[1]+y,grid[2]+z)],(x,y,z,before,after)
 original = reference['TileEntities'][1][1]
 merged = combined['TileEntities'][1][1]
-assert len(original) == 1875 and len(merged) == 1880
+assert len(original) == 1845 and len(merged) == 1845
 for before, after in zip(original, merged[:len(original)]):
     expected = dict(before)
     for axis, shift in zip(('x','y','z'), delta):
@@ -76,27 +76,17 @@ with tempfile.TemporaryDirectory(prefix='combined-villagers-') as temp:
 player = re.search(r'Player position: (-?\d+\.5), (\d+), (-?\d+\.5)', plan)
 x,y,z=(math.floor(float(value)) for value in player.groups())
 index=((y-1-start[1])*d + z-start[2])*w + x-start[0]
-assert (blocks[index],combined['Data'][1][index]) == (251,3)
-for dx in range(-1,2):
-    for dz in range(-1,2):
-        i = index + dz*w + dx
-        assert (blocks[i], combined['Data'][1][i]) == (251, 3 if dx == dz == 0 else 11)
-sign = merged[-1]
-assert sign['id'][1] == 'minecraft:sign' and sign['Text1'][1] == '{"text":"Player Spot"}'
-assert (sign['x'][1], sign['y'][1], sign['z'][1]) == (x+1-start[0], y-start[1], z+1-start[2])
-assert blocks[index + w*d + w + 1] == 63
-from autosave import detector_marks
-marks = detector_marks((x,y,z), grid, 10, False)
-for mx,my,mz,block,meta in marks:
-    i=((my-start[1])*d + mz-start[2])*w + mx-start[0]
-    assert (blocks[i],combined['Data'][1][i]) == (block,meta), (mx,my,mz)
-assert (grid[0] + 188, grid[1] + 6, grid[2] - 1, 159, 11) in marks
-assert sum(block == 93 for _,_,_,block,_ in marks) >= 2
+assert (blocks[index],combined['Data'][1][index]) == (251,0)
+assert player_pos == (grid[0]+873,grid[1]+7,grid[2]+279)
+assert blocks.count(69) == 1 and blocks.count(12) == 0
+assert not any(t['id'][1]=='minecraft:sign' for t in merged)
 # The detector adapter must not shade the five outward sky columns of any village door.
 outer={(center[0]+side*(10+step),center[2]+dz) for side in (-1,1) for step in range(1,6) for dz in range(-6,7) if dz}
-assert not {(mx,mz) for mx,my,mz,block,meta in marks if my>=center[1] and block not in (55,93,94,69)} & outer
+for xx,zz in outer:
+    if start[0]<=xx<start[0]+w and start[2]<=zz<start[2]+d:
+        assert all(block_at(xx,yy,zz)==0 for yy in range(center[1]+2,start[1]+h))
 
-print('Combined grid blocks, all 1875 retained grid tile entities and shared detector, villager cage doors, player platform and sign verified')
+print('Exact supplied grid and1845 block entities/inventories,300 villagers, doors and unshaded sky columns verified')
 
 for calculate, settings in [
     (gui.calculate, dict(seed='12345', mob='witch', x='0', z='0', radius='25', bound='16', view='10', players_min='1', players_max='1')),
@@ -105,15 +95,16 @@ for calculate, settings in [
 ]:
     schematic, text = calculate(settings)
     parsed = read_nbt(schematic)
-    assert len(parsed['TileEntities'][1][1]) == (6 if calculate == gui.calculate_portal else 1880)
-    assert parsed['TileEntities'][1][1][-1]['Text1'][1] == '{"text":"Player Spot"}'
+    assert len(parsed['TileEntities'][1][1]) == (6 if calculate == gui.calculate_portal else 1845)
+    if calculate == gui.calculate_portal:
+        assert parsed['TileEntities'][1][1][-1]['Text1'][1] == '{"text":"Player Spot"}'
     assert 'Combined schematic minimum corner:' in text
     player_match = re.search(r'(?:Suggested mining/player position|Suggested player position|Player position):\s*(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)', text, re.I)
     gx = placement(text, 'Grid component within combined schematic:')
     player_xyz = tuple(math.floor(float(value)) for value in player_match.groups())
     bounds = tuple(map(int, re.search(r'Combined schematic minimum corner: (-?\d+), (-?\d+), (-?\d+)', text).groups()))
     width, height, depth = (parsed[k][1] for k in ('Width','Height','Length'))
-    route = detector_marks(player_xyz, gx, 10, calculate == gui.calculate_portal)
+    route = detector_marks(player_xyz, gx, 10, True) if calculate == gui.calculate_portal else []
     for mx,my,mz,block,meta in route:
         i=((my-bounds[1])*depth + mz-bounds[2])*width + mx-bounds[0]
         assert (parsed['Blocks'][1][i],parsed['Data'][1][i]) == (block,meta), (mx,my,mz)

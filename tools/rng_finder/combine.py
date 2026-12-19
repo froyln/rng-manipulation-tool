@@ -182,26 +182,40 @@ def combine(grid_bytes, plan, extra=None, extra_name=None):
     player_pos = (x, y, z)
     view = int(re.search(r'(?:Server )?view distance:\s*(\d+)', plan, re.I).group(1))
     tile_tick = 'Grid type: scheduled repeater' in plan
-    from autosave import detector_component, detector_marks
-    if tile_tick:
-        marks.extend(tile_startup_marks(player_pos, parts[0][1], view))
-    else:
-        marks.append((x - 1, y, z + 1, 69, 5))
-        for pz in range(z, z - 11, -1):
-            marks.append((x - 1, y, pz, 93 if pz == z - 7 else 55, 0))
-            if pz < z - 1:
-                marks.append((x - 1, y - 1, pz, 159, 11))
-    parts.append(detector_component(player_pos, view))
-    merged = {tuple(mark[:3]): tuple(mark[3:]) for mark in marks}
-    for px, py, pz, block, meta in detector_marks(player_pos, parts[0][1], view, tile_tick):
-        if (px, py, pz) in merged and merged[px, py, pz] != (block, meta) and block != 218:
-            raise ValueError(f'Detector startup conflicts at {px}, {py}, {pz}')
-        merged[px, py, pz] = block, meta
-    marks = [(*position, *value) for position, value in merged.items()]
-    for dx in range(-1, 2):
-        for dz in range(-1, 2):
-            marks.append((x + dx, y-1, z + dz, 251, 3 if dx == 0 and dz == 0 else 11))
-    marks.append((x + 1, y, z + 1, 63, 0))
+    bullet = 'Grid type: bullet hopper' in plan
+    anchored = 'Grid type: bullet hopper anchored' in plan
+    if bullet:
+        gx, gy, gz = parts[0][1]
+        expected = (gx + 168.5, gy + 7, gz - 23.5 + (1 - view) * 16) if anchored else (gx + 873.5, gy + 7, gz + 279.5)
+        if anchored and gy == 0 and y == 6:
+            expected = (gx + 168.5, 6, gz - 23.5 + (1 - view) * 16)
+        if anchored:
+            marks.append((x, y - 1, z, 251, 0))
+        if tuple(map(float, player.groups())) != expected:
+            raise ValueError('Bullet grid player position does not match its supplied control platform')
+        if any(origin[1] < 0 or origin[1] + root['Height'][1] > 256 for root, origin in parts):
+            raise ValueError('Generated component at bullet grid lies outside the 1.12 build height')
+    if not bullet:
+        from autosave import detector_component, detector_marks
+        if tile_tick:
+            marks.extend(tile_startup_marks(player_pos, parts[0][1], view))
+        else:
+            marks.append((x - 1, y, z + 1, 69, 5))
+            for pz in range(z, z - 11, -1):
+                marks.append((x - 1, y, pz, 93 if pz == z - 7 else 55, 0))
+                if pz < z - 1:
+                    marks.append((x - 1, y - 1, pz, 159, 11))
+        parts.append(detector_component(player_pos, view))
+        merged = {tuple(mark[:3]): tuple(mark[3:]) for mark in marks}
+        for px, py, pz, block, meta in detector_marks(player_pos, parts[0][1], view, tile_tick):
+            if (px, py, pz) in merged and merged[px, py, pz] != (block, meta) and block != 218:
+                raise ValueError(f'Detector startup conflicts at {px}, {py}, {pz}')
+            merged[px, py, pz] = block, meta
+        marks = [(*position, *value) for position, value in merged.items()]
+        for dx in range(-1, 2):
+            for dz in range(-1, 2):
+                marks.append((x + dx, y-1, z + dz, 251, 3 if dx == 0 and dz == 0 else 11))
+        marks.append((x + 1, y, z + 1, 63, 0))
     mob_attempts = re.search(r'Modeled spawn-attempt positions.*?:\n(.*?)\n\n', plan, re.S)
     control = None
     if mob_attempts:
@@ -286,8 +300,8 @@ def combine(grid_bytes, plan, extra=None, extra_name=None):
                     if low[0] <= xx <= high[0] and low[1] <= yy <= high[1] and low[2] <= zz <= high[2] and blocks[((yy-low[1])*d+zz-low[2])*w+xx-low[0]]:
                         raise ValueError('Height control: a generated component crosses the roof interior or adds an unmodeled floor')
         mob = re.search(r'^Target: (\w+)', plan, re.M).group(1)
-        headroom = 3 if mob == 'enderman' else 1 if mob == 'spider' else 2
-        radius = 1 if mob == 'spider' else 0
+        headroom = 3 if mob in ('enderman', 'slime') else 1 if mob == 'spider' else 2
+        radius = 1 if mob in ('spider', 'slime') else 0
         for ax, ay, az in attempts:
             for dx in range(-radius, radius + 1):
                 for dz in range(-radius, radius + 1):
@@ -302,30 +316,51 @@ def combine(grid_bytes, plan, extra=None, extra_name=None):
             block = blocks[((yy-low[1])*d + cz-low[2])*w + cx-low[0]]
             if block and not (yy == cy + 1 and block == 20):
                 raise ValueError('Height control column has a schematic block above the control block')
-    sx, sy, sz = player_pos[0] + 1 - low[0], player_pos[1] - low[1], player_pos[2] + 1 - low[2]
-    tiles.append({'id': (8, 'minecraft:sign'), 'x': (3, sx), 'y': (3, sy), 'z': (3, sz),
-                  'Text1': (8, '{"text":"Player Spot"}'), 'Text2': (8, '{"text":""}'),
-                  'Text3': (8, '{"text":""}'), 'Text4': (8, '{"text":""}')})
+    if not bullet:
+        sx, sy, sz = player_pos[0] + 1 - low[0], player_pos[1] - low[1], player_pos[2] + 1 - low[2]
+        tiles.append({'id': (8, 'minecraft:sign'), 'x': (3, sx), 'y': (3, sy), 'z': (3, sz),
+                      'Text1': (8, '{"text":"Player Spot"}'), 'Text2': (8, '{"text":""}'),
+                      'Text3': (8, '{"text":""}'), 'Text4': (8, '{"text":""}')})
     root = {'Width':(2,w),'Height':(2,h),'Length':(2,d),'Materials':(8,'Alpha'),
             'Blocks':(7,bytes(blocks)), 'Data':(7,bytes(metadata)),
             'Entities':(9,(10,entities)), 'TileEntities':(9,(10,tiles))}
+    x, y, z = player_pos
     label = f'Combined schematic minimum corner: {low[0]}, {low[1]}, {low[2]}\nCombined dimensions: {w} x {h} x {d}\nThe blue 3x3 platform and Player Spot sign mark where to stand. Use its lever: switch it on, then off to extend and retract the normal piston; it shifts the slime and redstone-block line one block toward +Z. Blue terracotta supports the startup line between the player and detector. Repeaters connect the lever to the piston. Green concrete marks modeled mob spawn floors. Glass occupies each modeled spawn block; remove it to permit spawning and clear the headroom.\nThe elevated startup route and complete grid cycle remain unverified in Minecraft. The desktop finder scans generated terrain blocks and structure bounds; population decoration and generation history remain unresolved. The schematic contains a large air volume: placing air can erase existing builds. Kill and collection mechanisms are not supplied. The portal array uses valid 16x16 apertures in each Z slice; see its plan instructions for lighting sequence and conditional RNG assumptions.\n\n'
     if tile_tick:
         label = label.replace('Use its lever: switch it on, then off to extend and retract the normal piston; it shifts the slime and redstone-block line one block toward +Z. Blue terracotta supports the startup line between the player and detector. Repeaters connect the lever to the piston.',
                               'Switch the AFK lever ON and leave it on. Its edge pulse starts the grid, its separate enable line runs the autosave detector, and the detector repeats the shared two-line input automatically. Allow the first natural autosave to synchronize. No separate button is needed.')
         label = label.replace('The elevated startup route and complete grid cycle remain unverified in Minecraft.',
-                              'Detector-driven repeated cycles passed two prepared vanilla 1.12.2 Survival-mode trials at server view distance 10; see research/experiments/pigman-afk-export/README.md. Entirely survival-built construction and modded-server compatibility remain unverified.')
+                              'Detector-driven repeated cycles passed two prepared vanilla 1.12.2 Survival-mode trials at server view distance 10; see docs/VALIDATION.md. Entirely survival-built construction and modded-server compatibility remain unverified.')
     if tile_tick:
         label = label.replace('Green concrete marks modeled mob spawn floors. Glass occupies each modeled spawn block; remove it to permit spawning and clear the headroom. ', '')
         label = label.replace('The portal array uses valid 16x16 apertures in each Z slice; see its plan instructions for lighting sequence and conditional RNG assumptions.', 'The portal array is sliced: bottom obsidian is absent and stepped packed-ice/water floors move pigmen south through open fence gates into a dry receiving channel outside the portal chunk. Import all portal blocks without neighbor updates; normal lighting requires a temporary complete frame and update-suppressed slicing. Pigmen spawn above the lower platform. The export does not supply an update suppressor.')
-    if not tile_tick:
+    if not tile_tick and not bullet:
         label = label.replace('Use its lever: switch it on, then off to extend and retract the normal piston; it shifts the slime and redstone-block line one block toward +Z. Blue terracotta supports the startup line between the player and detector. Repeaters connect the lever to the piston.',
                               'Switch the single AFK lever ON and leave it on. Its edge primes the sand detector and pulses the original startup piston once. The separate detector output drives the preserved Xcom clock input; recurring pulses do not drive the startup piston. Allow a natural autosave for synchronization.')
         label = label.replace('The elevated startup route and complete grid cycle remain unverified in Minecraft.',
-                              'Prepared vanilla1.12.2 view10 trials demonstrate repeated input cycles; mode-specific state alignment, transition failures and remaining conditional-roll limits are recorded in research/experiments/shared-command-detector/README.md. A detector pulse does not establish the predicted RNG result.')
+                              'Prepared vanilla1.12.2 view10 trials demonstrate repeated input cycles; mode-specific state alignment, transition failures and remaining conditional-roll limits depend on the active setup. A detector pulse does not establish the predicted RNG result.')
         gx, gy, gz = parts[0][1]
         label += (f'RETROFIT ORIGINAL XCOM GRID ONLY: a non-air paste will not erase the obsolete detector. Before placing the new connected build in a world copy, clear its old detector box X={gx+194}..{gx+206}, Y={gy+3}..{gy+7}, Z={gz+12}..{gz+17}, except the clock input at ({gx+200},{gy+3},{gz+12}). '
                   f'Also clear the old feed at Y={gy+6}, X={gx+194}..{gx+200}, Z={gz+4}; at X={gx+200}, Y={gy+6}, Z={gz+5}..{gz+11}; and at X={gx+200}, Y={gy+5}, Z={gz+7}..{gz+11}. Clear before the new paste, because replacement routes reuse part of this space. No world is edited by export.\n\n')
+    if bullet:
+        gx, gy, gz = parts[0][1]
+        label = (f'Combined schematic minimum corner: {low[0]}, {low[1]}, {low[2]}\nCombined dimensions: {w} x {h} x {d}\n'
+                 f'Stand on the supplied white control platform at {x + 0.5}, {y}, {z + 0.5}. '
+                 f'Switch the supplied lever at {gx + 872}, {gy + 8}, {gz + 279} ON once and leave it ON. '
+                 'The complete Slowik hopper grid includes its embedded autosave circuitry and original startup line; no second detector or adapter is added. '
+                 'Preserve container contents, piston extensions, comparator output tags and captured power states. Import the captured circuit without neighbour updates and validate a world copy. Allow two natural autosaves to synchronize.\n'
+                 'Check reset timing separately at each view distance. '
+                 'Actual target timing, terrain history, other view distances, survival construction and rates remain conditional. '
+                 'The desktop scans generated terrain and structure bounds; population decoration and generation history remain unresolved. '
+                 'Placing schematic air can erase existing builds. Test a disposable world copy; a non-air paste does not remove an old grid or its detector. '
+                 'Kill and collection mechanisms are not supplied. '
+                 'Green concrete marks modeled mob spawn floors. Glass occupies each modeled spawn block; remove it to permit spawning and clear the headroom.\n\n')
+    if anchored:
+        label = label.replace(f'Stand on the supplied white control platform at {x + 0.5}, {y}, {z + 0.5}. ',
+                              f'The original Mob AFK position is {x + 0.5}, {y}, {z + 0.5}, on the added white support. First use the separate original grid control platform at {gx + 873.5}, {gy + 7}, {gz + 279.5}. ')
+        label = label.replace('Allow two natural autosaves to synchronize.', 'Then return to the Mob AFK position and allow three natural autosaves to synchronize. The start lever is not at AFK; access/travel between these positions is not supplied.')
+    if bullet:
+        label += f'Original grid portal strip: X={gx + 876}, Y={gy + 7}, Z={gz + 278}..{gz + 280}. Verify all three portal blocks remain after import; preserve the sliced shape and captured circuit states.\n\n'
     if any(not 0 <= m[1] <= 255 for m in marks):
         raise ValueError('Generated component at detector route lies outside the 1.12 build height')
     if extra_name == 'Village schematic:':
@@ -346,6 +381,7 @@ def combine(grid_bytes, plan, extra=None, extra_name=None):
     if control:
         label += f'Height control block (stone): {control[0]}, {control[1]}, {control[2]}. Glass above it prevents spawning without changing the heightmap; keep the rest of the column clear and verify the heightmap after construction.\n\n'
     plan = re.sub(r'^Connected CLI output:.*\n?', '', plan, flags=re.M)
+    plan = plan.replace('bullet-hopper-grid.schematic', 'included in combined schematic')
     plan = plan.replace('xcom-original-grid.schematic', 'included in combined schematic')
     plan = plan.replace('tile-tick-grid.schematic', 'included in combined schematic')
     plan = plan.replace('autosave-detector.schematic', 'included in combined schematic')

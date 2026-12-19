@@ -13,7 +13,7 @@ from combine import read_nbt
 from combined_litematic import combined_litematic
 from terrain_scan import _classpath
 
-gui.scan_terrain=lambda *_:(True,'Roof geometry fixture; terrain not tested here')
+gui.scan_terrain=lambda *_, **kwargs:(True,'Roof geometry fixture; terrain not tested here')
 for mob in ('witch','enderman','spider','creeper','zombie','skeleton'):
  raw,plan=gui.calculate(dict(seed='12345',mob=mob,x='0',z='0',radius='128',bound='16',view='10',players_min='1',players_max='1'))
  r=read_nbt(raw);w,h,d=[r[k][1] for k in ('Width','Height','Length')]
@@ -57,7 +57,8 @@ for mob in ('witch','enderman','spider','creeper','zombie','skeleton'):
      found.append(palette[state&((1<<bits)-1)])
     assert len(found)==1 and found[0]['Name']==(8,'minecraft:stone_slab') and found[0]['Properties'][1]['half']==(8,'bottom')
 
-  assert 'Rejected ' in plan, 'Known first candidate clashes with adapter; must be rejected/recalculated'
+  assert 'Grid type: bullet hopper' in plan
+  assert len(r['TileEntities'][1][1]) == 1845
  print(mob,'roof/headroom/height and native palette verified',flush=True)
 with tempfile.TemporaryDirectory() as tmp:
  cp=_classpath()
