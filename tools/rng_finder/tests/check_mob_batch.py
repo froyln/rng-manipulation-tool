@@ -1,4 +1,5 @@
 """Batch identity, complete enumeration, selection, and retained-artifact checks."""
+import hashlib
 import json
 import subprocess
 import sys
@@ -61,6 +62,9 @@ class MobBatchTests(unittest.TestCase):
             self.assertEqual(len(list(Path(temp).glob('selected-*'))),1)
             artifact=next(e for e in events if e['kind']=='mobartifact')
             self.assertEqual(artifact['id'],selected[0])
+            self.assertEqual(artifact['expected_sha256'], {
+                path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in Path(artifact['directory']).iterdir()})
             self.assertEqual((Path(artifact['directory'])/backend.PLAN_NAME).read_text(),'exact '+selected[0])
             self.assertLess(next(i for i,e in enumerate(events) if e['kind']=='mobcandidate'), next(i for i,e in enumerate(events) if e['kind']=='mobartifact'))
 
@@ -103,18 +107,20 @@ class MobBatchTests(unittest.TestCase):
         def component(args, **kwargs):
             output=Path(kwargs['input'].splitlines()[-1])
             output.mkdir()
+            (output/backend.COMBINED_NAME).write_bytes(b'build')
+            (output/'rng-combined-plan.txt').write_text('geometry unchanged')
             (output/backend.BULLET_GRID_NAME).write_bytes(b'grid')
             (output/backend.PLAN_NAME).write_text('geometry unchanged')
             return subprocess.CompletedProcess(args,0,'','')
         report='Terrain clearance blocks: 1\n  clear block ID 1 at (1, 2, 3)'
         with patch.object(backend,'check_binary'), patch.object(subprocess,'run',side_effect=component), \
-             patch.object(backend,'combine',return_value=(b'build','geometry unchanged')), \
+             patch.object(backend,'combine',return_value=(b'build','geometry unchanged\n')), \
              patch.object(backend,'mark_structures',side_effect=lambda data,_:data), \
              patch.object(mob_batch,'mark_mob_clearance',side_effect=lambda data,plan:(data,plan)) as overlay, \
              patch.object(backend,'scan_terrain',return_value=(True,report)) as terrain:
             data, plan=mob_batch.prepare(VALUES,'2:1:224')
             self.assertEqual(data,b'build')
-            terrain.assert_called_once_with(b'build','geometry unchanged',1000,generated_only=True)
+            terrain.assert_called_once_with(b'build','geometry unchanged\n',1000,generated_only=True)
             self.assertIn(report,plan)
             self.assertIn('geometry unchanged',plan)
             overlay.assert_called_once_with(b'build',plan)

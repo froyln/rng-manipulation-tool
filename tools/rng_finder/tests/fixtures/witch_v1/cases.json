@@ -1,0 +1,150 @@
+{
+  "schema": "witch-worker-events-v1",
+  "cases": [
+    {
+      "name": "arithmetic-success",
+      "request": {
+        "action": "arithmetic"
+      },
+      "arithmetic_request": {
+        "schema": "mwr-arithmetic-v1",
+        "mode": "arithmetic",
+        "profile": "standalone-local-build-v1",
+        "limits": {
+          "max_raw_draws": 1000
+        },
+        "events": [
+          {
+            "id": "jdk-zero",
+            "owner": "world",
+            "type": "next_int_unbounded",
+            "entry_state": "25214903917"
+          }
+        ]
+      },
+      "exit": 0,
+      "events": [
+        {
+          "kind": "progress",
+          "stage": "Validating explicit request and local calculator identity…"
+        },
+        {
+          "kind": "result",
+          "plan": "Experimental multi-hut arithmetic — Declared-entry arithmetic\nNo accepted births, yield or full-pass forecast. Local build profile and RNG states are explicit inputs.\n\n{\n  \"completed_raw_draws\": 1,\n  \"events\": [\n    {\n      \"calls\": [],\n      \"id\": \"jdk-zero\",\n      \"interpretation\": \"declared_entry_arithmetic\",\n      \"owner\": \"world\",\n      \"raw_draws\": 1,\n      \"rejections\": 0,\n      \"state_after\": \"205749139540596\",\n      \"state_before\": \"25214903917\",\n      \"type\": \"next_int_unbounded\",\n      \"value\": -1155484576\n    }\n  ],\n  \"input_sha256\": \"a2027bbc8e9a71ec2f7de41f0cd9310574c9d31ae912a922d541350fe1b25490\",\n  \"local_build\": \"<local-pass-registration-sha256>\",\n  \"mode\": \"arithmetic\",\n  \"profile\": \"standalone-local-build-v1\",\n  \"schema\": \"mwr-arithmetic-v1\",\n  \"status\": \"arithmetic_ok\"\n}\n",
+          "coordinates": [],
+          "region": [],
+          "index": 0,
+          "requirements": [
+            "Declared-entry arithmetic",
+            "Local calculator identity; declared entry states only."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "arithmetic-error",
+      "request": {
+        "action": "arithmetic"
+      },
+      "arithmetic_request": {
+        "schema": "mwr-arithmetic-v1",
+        "mode": "arithmetic",
+        "profile": "standalone-local-build-v1",
+        "limits": {
+          "max_raw_draws": 1000
+        },
+        "events": []
+      },
+      "exit": 1,
+      "events": [
+        {
+          "kind": "progress",
+          "stage": "Validating explicit request and local calculator identity…"
+        },
+        {
+          "kind": "error",
+          "message": "event count outside bounds",
+          "field": null,
+          "batch": null
+        }
+      ]
+    },
+    {
+      "name": "schedule-success",
+      "request": {
+        "action": "quad_schedule",
+        "values": {
+          "quad_seed": "3",
+          "quad_afk": "2328,80,3528",
+          "quad_hut1": "145,215;2320,68,3440,2328,74,3446",
+          "quad_provenance": "Public synthetic schedule fixture",
+          "quad_players": "1",
+          "quad_history": "Infer from max players",
+          "quad_reset": "Bounded nextInt(60) x4",
+          "quad_search": "Known region",
+          "quad_center": "0,0",
+          "quad_radius": "0",
+          "quad_low": "0",
+          "quad_high": "0"
+        }
+      },
+      "exit": 0,
+      "events": [
+        {
+          "kind": "progress",
+          "stage": "Preparing 1 finite input pairs; no witch forecast…"
+        },
+        {
+          "kind": "progress",
+          "stage": "Scheduled 1/1 input pairs; witches not predicted."
+        },
+        {
+          "kind": "result",
+          "plan": "Quad Witch input schedules — witches not predicted\nInput schedules only; witches, births, full-pass consumption, yield and height optimization are not predicted.\nOverworld Java1.12.2; boxes and populated-height provenance are declared inputs, not world validation.\nAdvances are individual raw World.rand draws; physical devices and timing require separate calibration.\nWorld seed and reset-derived World.rand states do not establish global Math.random, entity/player RNG or updateLCG states.\nKnown-region and radius searches use the same region/advance enumeration.\nDistance eligibility checks native float X/Z centers and integerY: distance24 is admitted;128 is retained. The128 limit is a retention policy, not a spawner admission gate.\nBounded reset models four nextInt(60) calls.\nMax-player inference only; fresh capacity/insertion model does not establish historical resize/collision order.\n1 pairs. Hut membership: [{\"chunk\": [145, 215], \"box\": [2320, 68, 3440, 2328, 74, 3446], \"metadata\": \"user-supplied; not independently verified\", \"order_index\": 139}]\nFirst20 pairs:\n[\n  {\n    \"region\": [\n      0,\n      0\n    ],\n    \"advance\": 0,\n    \"mixed_external_seed\": \"10387322\",\n    \"reset_entry_state\": \"25206888727\",\n    \"reset_state\": \"248634602193035\",\n    \"reset_raw_draws\": 4,\n    \"reset_rejections\": 0,\n    \"advance_state\": \"248634602193035\",\n    \"total_raw_draws\": 4\n  }\n]\nExport JSON/text for the complete schedule.",
+          "coordinates": [],
+          "region": [],
+          "index": 0,
+          "requirements": [
+            "Input schedules only; witches, births, full-pass consumption, yield and height optimization are not predicted.",
+            "Overworld Java1.12.2; boxes and populated-height provenance are declared inputs, not world validation.",
+            "Advances are individual raw World.rand draws; physical devices and timing require separate calibration.",
+            "World seed and reset-derived World.rand states do not establish global Math.random, entity/player RNG or updateLCG states.",
+            "Known-region and radius searches use the same region/advance enumeration.",
+            "Distance eligibility checks native float X/Z centers and integerY: distance24 is admitted;128 is retained. The128 limit is a retention policy, not a spawner admission gate.",
+            "Bounded reset models four nextInt(60) calls.",
+            "Max-player inference only; fresh capacity/insertion model does not establish historical resize/collision order."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "schedule-field-error",
+      "request": {
+        "action": "quad_schedule",
+        "values": {
+          "quad_seed": "3",
+          "quad_afk": "2328,80,3528",
+          "quad_hut1": "145,215;2320,68,3440,2328,74,3446",
+          "quad_provenance": "Public synthetic schedule fixture",
+          "quad_players": "1",
+          "quad_history": "Infer from max players",
+          "quad_reset": "Bounded nextInt(60) x4",
+          "quad_search": "Known region",
+          "quad_center": "0,0",
+          "quad_radius": "0",
+          "quad_low": "0",
+          "quad_high": "1001"
+        }
+      },
+      "exit": 1,
+      "events": [
+        {
+          "kind": "error",
+          "message": "Enter an integer from 0 to 1000.",
+          "field": "quad_high",
+          "batch": null
+        }
+      ]
+    }
+  ]
+}

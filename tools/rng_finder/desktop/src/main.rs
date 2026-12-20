@@ -1,3 +1,7 @@
+#[cfg(feature = "registered-witch")]
+mod registered;
+mod registered_terrain;
+mod preflight;
 mod quad;
 mod focus;
 mod worker;
@@ -108,6 +112,7 @@ enum Message {
     Scale(f64),
 }
 struct Candidate {
+    expected_sha256: Option<worker::ArtifactHashes>,
     plan: String,
     coordinates: Vec<Coordinate>,
     requirements: Vec<String>,
@@ -210,6 +215,12 @@ impl Draft {
             values.insert("advanced_slime_seed".into(),"".into());
             values.insert("arithmetic_request".into(),worker::tool_dir().join("examples/advanced-witch.json").display().to_string());
         }
+        #[cfg(feature = "registered-witch")]
+        if mode >= QUAD_WITCH {
+            if let Some(path) = registered::request_path(mode == ADVANCED_WITCH) {
+                values.insert("arithmetic_request".into(), path.display().to_string());
+            }
+        }
         Self {
             arithmetic_stamp: None,
             values,
@@ -234,9 +245,11 @@ struct App {
     diagnostics: String,
     pending: PathBuf,
     session: PathBuf,
+    registered_terrain: Option<registered_terrain::Session>,
     serial: usize,
     terminal: bool,
     active_batch: bool,
+    active_export: bool,
     active_prepare: bool,
     started: Instant,
     cancelling: Option<Instant>,
@@ -259,8 +272,16 @@ impl App {
         let metadata=std::fs::metadata(&self.drafts[self.mode].values["arithmetic_request"]).ok()?;
         Some((metadata.len(),metadata.modified().ok()?))
     }
+    #[cfg(test)]
     fn new() -> Self {
-        let session = std::env::temp_dir().join(format!(
+        Self::with_terrain(None)
+    }
+    fn with_terrain(registered_terrain: Option<registered_terrain::Session>) -> Self {
+        let temporary = registered_terrain.as_ref().map_or_else(
+            std::env::temp_dir,
+            |session| session.temporary.clone(),
+        );
+        let session = temporary.join(format!(
             "rng-desktop-{}-{}",
             std::process::id(),
             SystemTime::now()
@@ -268,7 +289,13 @@ impl App {
                 .unwrap()
                 .as_nanos()
         ));
-        std::fs::create_dir(&session).expect("Could not create desktop temporary directory");
+        let mut directory = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            directory.mode(0o700);
+        }
+        directory.create(&session).expect("Could not create desktop temporary directory");
         Self {
             workflow: 0,
             shared: [("seed", ""), ("view", "10"), ("x", "0"), ("z", "0")]
@@ -283,9 +310,11 @@ impl App {
             diagnostics: String::new(),
             pending: PathBuf::new(),
             session,
+            registered_terrain,
             serial: 0,
             terminal: false,
             active_batch: false,
+            active_export: false,
             active_prepare: false,
             started: Instant::now(),
             cancelling: None,
@@ -312,10 +341,31 @@ impl App {
         self.diagnostics.clear();
         self.terminal = false;
         self.active_batch = request["action"] == "mob_batch";
+        self.active_export = request["action"] == "export";
         self.active_prepare = request["action"] == "mob_prepare";
         self.started = Instant::now();
         self.cancelling = None;
-        match Worker::start(&worker::tool_dir(), request) {
+        #[cfg(feature = "registered-witch")]
+        if registered::active() && self.arithmetic() && request["action"] != "world" {
+            let draft = if self.active_export { self.request(false) } else { request.clone() };
+            let result = registered::command(draft["action"].as_str().unwrap_or_default())
+                .and_then(|command| Worker::launch(&worker::tool_dir(), command, request));
+            match result {
+                Ok(worker) => self.worker = Some(worker),
+                Err(e) => self.error = Some(e),
+            }
+            return;
+        }
+        let command = self.registered_terrain.as_ref().map_or(Ok(None), |session| {
+            session.command(&request, !self.arithmetic())
+        });
+        let tool = worker::tool_dir();
+        let result = match command {
+            Ok(Some(command)) => Worker::launch(&tool, command, request),
+            Ok(None) => Worker::start(&tool, request),
+            Err(error) => Err(error),
+        };
+        match result {
             Ok(worker) => self.worker = Some(worker),
             Err(e) => self.error = Some(e),
         }
@@ -534,7 +584,7 @@ impl App {
             }
             Message::Cancel => {
                 if let Some(w) = &mut self.worker {
-                    if self.cancelling.is_none() {
+                    if self.cancelling.is_none() && !self.terminal {
                         w.cancel();
                         self.cancelling = Some(Instant::now());
                         self.stage = "Cancelling…".into();
@@ -563,9 +613,11 @@ impl App {
                 for event in events {
                     match event {
                         Err(details) => self.diagnostics = details,
-                        Ok(_) if self.cancelling.is_some() => {}
+                        // A committed export may race Cancel. Preserve its result or rollback error.
+                        Ok(_) if self.cancelling.is_some() && !self.active_export => {}
                         Ok(Event::Progress { stage }) => self.stage = stage,
                         Ok(Event::Result {
+                            expected_sha256,
                             plan,
                             coordinates,
                             region,
@@ -573,6 +625,7 @@ impl App {
                             requirements,
                         }) => {
                             self.drafts[self.mode].result = Some(Candidate {
+                                expected_sha256,
                                 plan,
                                 coordinates,
                                 region,
@@ -615,11 +668,11 @@ impl App {
                         Ok(Event::Batchdone {batch,fingerprint}) => {
                             if self.drafts[self.mode].batch.as_ref().is_some_and(|b|b.matches(&batch,&fingerprint)) {self.terminal=true;}
                         }
-                        Ok(Event::Mobartifact {batch,fingerprint,id,directory,plan,mut coordinates,requirements}) => {
+                        Ok(Event::Mobartifact {expected_sha256,batch,fingerprint,id,directory,plan,mut coordinates,requirements}) => {
                             if let Some(b)=&self.drafts[self.mode].batch {
                                 if b.matches(&batch,&fingerprint) && b.selected.as_deref()==Some(&id) && !self.drafts[self.mode].dirty {
                                     if self.mode==0 {coordinates.push(Coordinate {label:"First conditional target".into(),xyz:b.rows[&id].target.map(|n|n.to_string())});}
-                                    self.drafts[self.mode].result=Some(Candidate {plan,coordinates,requirements,region:vec![],index:0,directory:directory.into()});
+                                    self.drafts[self.mode].result=Some(Candidate {expected_sha256,plan,coordinates,requirements,region:vec![],index:0,directory:directory.into()});
                                 }
                             }
                             if !self.active_batch {self.terminal=true;self.stage="Selected candidate ready. Base-generation checks passed.".into();}
@@ -641,6 +694,9 @@ impl App {
                             self.terminal = true;
                         }
                         Ok(Event::Cancelled) => {
+                            if self.active_export {
+                                self.stage = "Export cancelled.".into();
+                            }
                             self.terminal = true;
                         }
                     }
@@ -671,7 +727,12 @@ impl App {
                         }
                     }
                     let was_cancelled=self.cancelling.take().is_some();
-                    if was_cancelled {
+                    if was_cancelled && self.active_export {
+                        if !self.terminal {
+                            self.error = Some("Export interrupted. Check the destination for partial files.".into());
+                            self.stage = "Export status unknown.".into();
+                        }
+                    } else if was_cancelled {
                         self.stage = if self.arithmetic() {"Witch calculation cancelled. No new result is available."} else {"Search cancelled. Discovered rows remain; the requested range is incomplete."}.into();
                     } else if !self.terminal {
                         self.error = Some(format!(
@@ -714,9 +775,32 @@ impl App {
                 self.dialog = false;
                 if let Some(path) = path {
                     if export {
-                        if let Some(c) = &self.drafts[self.mode].result {
-                            let request =
+                        let draft = &self.drafts[self.mode];
+                        if !self.busy() && draft.can_export() {
+                            let path = if let Some(session) = &self.registered_terrain {
+                                match session.destination(&path) {
+                                    Ok(path) => path,
+                                    Err(error) => {
+                                        self.error = Some(error);
+                                        return Task::none();
+                                    }
+                                }
+                            } else {
+                                path
+                            };
+                            let c = draft.result.as_ref().unwrap();
+                            let mut request =
                                 json!({"action":"export","source":c.directory,"destination":path});
+                            if !self.arithmetic() {
+                                let Some(hashes) = &c.expected_sha256 else {
+                                    self.error = Some("Candidate hashes missing. Find the candidate again.".into());
+                                    return Task::none();
+                                };
+                                request["expected_sha256"] = json!(hashes);
+                                if c.plan.contains("Finite populated inventory JSON:") {
+                                    request["require_populated"] = json!(true);
+                                }
+                            }
                             self.stage = "Saving result files…".into();
                             self.start(request);
                         }
@@ -1255,15 +1339,86 @@ impl App {
     }
 }
 
-fn main() -> iced::Result {
-    if std::env::args().any(|argument| argument == "--version") {
+fn main() -> Result<std::process::ExitCode, iced::Error> {
+    let mut terrain = None;
+    match std::env::args_os().nth(1).as_deref().and_then(|arg| arg.to_str()) {
+        Some(option @ ("--registered-terrain" | "--preflight-registered-terrain")) => {
+            let args: Vec<_> = std::env::args_os().skip(2).collect();
+            match registered_terrain::Session::configure(&args) {
+                Ok(session) if option == "--preflight-registered-terrain" => {
+                    #[cfg(target_os = "linux")]
+                    return Ok(session.preflight());
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        eprintln!("Registered terrain requires Linux.");
+                        return Ok(std::process::ExitCode::FAILURE);
+                    }
+                }
+                Ok(session) => terrain = Some(session),
+                Err(error) => {
+                    eprintln!("{error}");
+                    return Ok(std::process::ExitCode::FAILURE);
+                }
+            }
+        }
+        Some(option @ ("--registered-terrain-worker" | "--registered-terrain-export")) => {
+            let args: Vec<_> = std::env::args_os().skip(2).collect();
+            let result = if option == "--registered-terrain-worker" {
+                registered_terrain::serve_search(&args)
+            } else {
+                registered_terrain::serve_export(&args)
+            };
+            return Ok(result.unwrap_or_else(|error| {
+                eprintln!("{error}");
+                std::process::ExitCode::FAILURE
+            }));
+        }
+        Some("--registered-witch" | "--registered-witch-worker" | "--preflight-registered-witch") => {
+            #[cfg(not(feature = "registered-witch"))]
+            {
+                eprintln!("Rebuild the desktop with --features registered-witch.");
+                return Ok(std::process::ExitCode::FAILURE);
+            }
+            #[cfg(feature = "registered-witch")]
+            {
+                let args: Vec<_> = std::env::args().skip(2).collect();
+                let option = std::env::args().nth(1);
+                let result = if option.as_deref() == Some("--preflight-registered-witch") {
+                    registered::preflight(&args).map(Some)
+                } else if option.as_deref() == Some("--registered-witch-worker") {
+                    registered::serve(&args).map(Some)
+                } else {
+                    registered::configure(&args).map(|_| None)
+                };
+                match result {
+                    Ok(Some(code)) => return Ok(code),
+                    Ok(None) => (),
+                    Err(error) => {
+                        eprintln!("{error}");
+                        return Ok(std::process::ExitCode::FAILURE);
+                    }
+                }
+            }
+        }
+        Some("--preflight") => return Ok(preflight::run()),
+        Some("--export-worker") => return Ok(worker::export_worker()),
+        Some("--batch-worker") => return Ok(rng_batch::serve()),
+        Some("--witch-worker") => return Ok(rng_witch::serve()),
+        Some("--world-worker") => return Ok(worker::inspect_world()),
+        _ => {}
+    }
+    if std::env::args_os().any(|argument| argument == "--version") {
         println!("rng-finder-desktop {} source {} Java 1.12.2\nModes: {}\nBackend: {}",
             env!("CARGO_PKG_VERSION"), env!("RNG_BUILD_REVISION"), MODES.join(", "), worker::tool_dir().display());
         println!("Arithmetic request: {}", worker::arithmetic_request().display());
-        return Ok(());
+        return Ok(std::process::ExitCode::SUCCESS);
     }
-    iced::application(App::new, App::update, App::view)
-        .title(concat!("World RNG Finder — ", env!("RNG_BUILD_REVISION")))
+    let title = concat!("World RNG Finder — ", env!("RNG_BUILD_REVISION"));
+    #[cfg(feature = "registered-witch")]
+    let title = if registered::active() { concat!("World RNG Finder — Registered Witch — ", env!("RNG_BUILD_REVISION")) } else { title };
+    let title = if terrain.is_some() { concat!("World RNG Finder — Registered Terrain — ", env!("RNG_BUILD_REVISION")) } else { title };
+    iced::application(move || App::with_terrain(terrain.clone()), App::update, App::view)
+        .title(title)
         .theme(|_: &App| {
             Theme::custom(
                 "Threadstone dusty rose",
@@ -1286,12 +1441,105 @@ fn main() -> iced::Result {
             min_size: Some(iced::Size::new(760.0, 600.0)),
             ..Default::default()
         })
-        .run()
+        .run()?;
+    Ok(std::process::ExitCode::SUCCESS)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Java compilation and pinned runtime verification can outlast a short
+    // polling loop during a parallel build. Keep cancellation tests separate.
+    fn await_witch_calculation(app: &mut App) {
+        let deadline = Instant::now() + Duration::from_secs(65);
+        while app.worker.is_some() {
+            let _ = app.update(Message::Tick);
+            assert!(Instant::now() < deadline, "Witch worker timed out at {}", app.stage);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn session_is_private_and_removed_on_exit() {
+        use std::os::unix::fs::PermissionsExt;
+        let app = App::new();
+        let path = app.session.clone();
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o077, 0);
+        drop(app);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn ordinary_export_uses_selected_bytes_and_rechecks_dirty_state() {
+        fn finish(app: &mut App) {
+            for _ in 0..500 {
+                let _ = app.update(Message::Tick);
+                if app.worker.is_none() { return; }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("Export timed out");
+        }
+        let mut app = App::new();
+        let source = app.session.join("selected");
+        let dest = app.session.join("export");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir(&dest).unwrap();
+        let name = "rng-combined.litematic";
+        let plan = "rng-finder-plan.txt";
+        std::fs::write(source.join(name), b"test").unwrap();
+        std::fs::write(source.join(plan), b"plan").unwrap();
+        app.drafts[0].result = Some(Candidate {
+            expected_sha256: Some(BTreeMap::from([
+                (name.into(), "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08".into()),
+                (plan.into(), "64879f7d6b960a01909762d911a32d4582c20010c5641ee90278b644a9e3b525".into()),
+            ])),
+            directory: source.clone(), plan: "plan".into(), coordinates: vec![],
+            requirements: vec![], region: vec![], index: 0,
+        });
+        app.drafts[0].dirty = true;
+        let _ = app.update(Message::Folder(true, Some(dest.clone())));
+        assert!(app.worker.is_none());
+        app.drafts[0].dirty = false;
+        let candidate = app.drafts[0].result.as_mut().unwrap();
+        let hashes = candidate.expected_sha256.take();
+        let _ = app.update(Message::Folder(true, Some(dest.clone())));
+        assert!(app.worker.is_none());
+        assert!(app.error.as_ref().unwrap().contains("hashes missing"));
+        app.drafts[0].result.as_mut().unwrap().expected_sha256 = hashes;
+        // The unit-test harness replaces main(). Test the production entry point
+        // separately with the executable built by Cargo's integration tests.
+        if std::env::var_os("RNG_EXPORT_WORKER").is_none()
+            && std::env::var_os("RNG_PYTHON_EXPORT").as_deref() != Some("1".as_ref())
+        {
+            let request = json!({"action":"export", "expected_sha256": {}});
+            let command = worker::worker_command(&worker::tool_dir(), &request).unwrap();
+            assert_eq!(command.get_program(), std::env::current_exe().unwrap().as_os_str());
+            assert_eq!(command.get_args().next(), Some("--export-worker".as_ref()));
+            return;
+        }
+        {
+            std::fs::write(source.join(plan), b"changed").unwrap();
+            let _ = app.update(Message::Folder(true, Some(dest.clone())));
+            finish(&mut app);
+            assert!(app.error.as_deref().unwrap().contains("Candidate changed"));
+            assert_eq!(dest.read_dir().unwrap().count(), 0);
+            std::fs::write(source.join(plan), b"plan").unwrap();
+        }
+        let _ = app.update(Message::Folder(true, Some(dest.clone())));
+        // Race cancellation with a successful write whose event is still queued.
+        for _ in 0..500 {
+            if app.worker.as_mut().unwrap().finished() { break; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = app.update(Message::Cancel);
+        finish(&mut app);
+        assert!(app.stage.starts_with("Saved files:"), "{}", app.stage);
+        assert!(app.error.is_none(), "{:?}", app.error);
+        assert_eq!(std::fs::read(dest.join(name)).unwrap(), b"test");
+        assert_eq!(std::fs::read(dest.join(plan)).unwrap(), b"plan");
+    }
+
     #[test]
     fn saved_world_event_routes_per_mode_and_invalidates_results() {
         let mut app=App::new();
@@ -1312,7 +1560,7 @@ mod tests {
         let mut app=App::new();let _=app.update(Message::Mode(2));
         for draft in &mut app.drafts {draft.dirty=false;}
         for mode in [2,3] {
-            app.drafts[mode].result=Some(Candidate {plan:"previous".into(),coordinates:vec![],requirements:vec![],region:vec![],index:0,directory:app.session.clone()});
+            app.drafts[mode].result=Some(Candidate {expected_sha256:None,plan:"previous".into(),coordinates:vec![],requirements:vec![],region:vec![],index:0,directory:app.session.clone()});
             assert!(app.drafts[mode].can_export());
         }
         let _=app.update(Message::Input("world","different-iron-copy".into()));
@@ -1360,7 +1608,7 @@ mod tests {
         let _=app.update(Message::Input("quad_low","9".into()));let _=app.update(Message::Input("quad_high","9".into()));
         assert_eq!(app.request(false)["action"],"quad_perimeter_search");
         let _=app.update(Message::Search(false));
-        for _ in 0..1000 {let _=app.update(Message::Tick);if app.worker.is_none(){break;}std::thread::sleep(Duration::from_millis(10));}
+        await_witch_calculation(&mut app);
         assert!(app.error.is_none(),"{:?}",app.error);assert!(app.drafts[QUAD_WITCH].can_export());
         let result=app.drafts[QUAD_WITCH].result.as_ref().unwrap();
         let data:Value=serde_json::from_str(&std::fs::read_to_string(result.directory.join("pass-result.json")).unwrap()).unwrap();
@@ -1385,7 +1633,7 @@ mod tests {
         let _=app.update(Message::Input("arithmetic_request",path.display().to_string()));
         assert_eq!(app.request(false)["action"],"quad_perimeter");
         let _=app.update(Message::Search(false));
-        for _ in 0..1000 {let _=app.update(Message::Tick);if app.worker.is_none(){break;}std::thread::sleep(Duration::from_millis(10));}
+        await_witch_calculation(&mut app);
         assert!(app.error.is_none(),"{:?}",app.error);assert!(app.drafts[QUAD_WITCH].can_export());
         let result=app.drafts[QUAD_WITCH].result.as_ref().unwrap();
         let data:Value=serde_json::from_str(&std::fs::read_to_string(result.directory.join("pass-result.json")).unwrap()).unwrap();
@@ -1484,11 +1732,7 @@ mod tests {
     fn advanced_witch_runs_exports_and_cancels() {
         let mut app=App::new();let _=app.update(Message::Mode(ADVANCED_WITCH));
         let _=app.update(Message::Search(false));
-        for _ in 0..500 {
-            let _=app.update(Message::Tick);
-            if app.worker.is_none(){break;}
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        await_witch_calculation(&mut app);
         assert!(app.worker.is_none());assert!(app.error.is_none(),"{:?}",app.error);
         assert!(app.drafts[ADVANCED_WITCH].can_export());
         assert!(app.drafts[ADVANCED_WITCH].result.as_ref().unwrap().plan.contains("ensemble_mean"));
@@ -1548,7 +1792,7 @@ mod tests {
         assert!(!b.matches("old","settings"));
         assert!(!b.matches("a","stale"));
         let mut draft=Draft::new(0);
-        draft.result=Some(Candidate {plan:String::new(),coordinates:vec![],requirements:vec![],region:vec![],index:0,directory:PathBuf::new()});
+        draft.result=Some(Candidate {expected_sha256:None,plan:String::new(),coordinates:vec![],requirements:vec![],region:vec![],index:0,directory:PathBuf::new()});
         draft.batch=Some(MobBatch {id:"test".into(),fingerprint:"settings".into(),values:json!({}),rows:b.rows.clone(),order:b.order.clone(),selected:b.selected.clone(),page:0,complete:false,counts:None,enumeration_fraction:0.0,checks_fraction:0.0,selection_locked:false,show_failures:false});
         draft.batch.as_mut().unwrap().rows.get_mut("far").unwrap().status="unchecked".into();
         assert!(!draft.can_export());
@@ -1572,7 +1816,7 @@ mod tests {
         std::fs::create_dir(&old).unwrap();
         std::fs::write(old.join("artifact"),"owned temporary bytes").unwrap();
         draft.dirty=false;
-        draft.result=Some(Candidate {plan:String::new(),coordinates:vec![],requirements:vec![],region:vec![],index:0,directory:old.clone()});
+        draft.result=Some(Candidate {expected_sha256:None,plan:String::new(),coordinates:vec![],requirements:vec![],region:vec![],index:0,directory:old.clone()});
         draft.batch.as_mut().unwrap().rows.get_mut("near").unwrap().status="unchecked".into();
         app.drafts[0]=draft;
         let _=app.update(Message::SelectMob("near".into()));
@@ -1613,7 +1857,7 @@ mod tests {
         let mut app = App::new();
         let _ = app.update(Message::Input("seed", "12345".into()));
         assert!(app.drafts.iter().all(|d| d.dirty));
-        app.drafts[0].result = Some(Candidate {
+        app.drafts[0].result = Some(Candidate {expected_sha256:None,
             plan: "previous".into(),
             coordinates: vec![],
             requirements: vec![],
@@ -1643,7 +1887,7 @@ mod tests {
         for mode in 0..4 {
             app.mode=mode;
             for key in ["max_clearance", match mode {0=>"players_max",1=>"target",2=>"radius",_=>"successes"}] {
-                app.drafts[mode].result=Some(Candidate {plan:"exact".into(),coordinates:vec![],requirements:vec![],region:vec![],index:0,directory:PathBuf::new()});
+                app.drafts[mode].result=Some(Candidate {expected_sha256:None,plan:"exact".into(),coordinates:vec![],requirements:vec![],region:vec![],index:0,directory:PathBuf::new()});
                 app.drafts[mode].dirty=false;
                 assert!(app.drafts[mode].can_export());
                 let _=app.update(Message::Input(key,"0".into()));
@@ -1660,7 +1904,7 @@ mod tests {
     #[test]
     fn failed_worker_retains_previous_result() {
         let mut app = App::new();
-        app.drafts[0].result = Some(Candidate {
+        app.drafts[0].result = Some(Candidate {expected_sha256:None,
             plan: "previous".into(),
             coordinates: vec![],
             requirements: vec![],
@@ -1703,8 +1947,9 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("rng-cancel-test-{}", std::process::id()));
         fs::create_dir(&directory).unwrap();
-        fs::write(directory.join("desktop_worker.py"),"import subprocess,time,pathlib\np=subprocess.Popen(['sleep','60'])\npathlib.Path('child.pid').write_text(str(p.pid))\ntime.sleep(60)\n").unwrap();
-        let mut worker = Worker::start(&directory, json!({})).unwrap();
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", "sleep 60 & echo $! > child.pid; wait"]);
+        let mut worker = Worker::launch(&directory, command, json!({})).unwrap();
         for _ in 0..100 {
             if directory.join("child.pid").exists() {
                 break;
@@ -1713,6 +1958,7 @@ mod tests {
         }
         let pid: i32 = fs::read_to_string(directory.join("child.pid"))
             .unwrap()
+            .trim()
             .parse()
             .unwrap();
         worker.cancel();

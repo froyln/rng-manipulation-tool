@@ -73,23 +73,14 @@ def prepare(mode, values, candidate_id, *, selected=True):
     exact = dict(values, x=str(rx * 1280), z=str(rz * 1280), radius='0')
     with tempfile.TemporaryDirectory(prefix='rng-candidate-') as temp:
         output = Path(temp) / 'component'
-        result = subprocess.run(command(mode, exact, output), capture_output=True, text=True, timeout=120)
+        result = subprocess.run(command(mode, exact, output), env=backend.assembly_env(), capture_output=True, text=True, timeout=120)
         if result.returncode:
             reason = result.stderr.strip() or result.stdout.strip()
             if 'Shared detector export failed:' in reason and any(s in reason for s in mob_batch.PLACEMENT_ERRORS):
                 raise mob_batch.PlacementRejected(reason)
             raise RuntimeError(reason)
-        plan = (output / backend.PLAN_NAME).read_text(encoding='utf-8').replace(str(output) + '/', '')
-        plan = backend._shift_plan_y(plan, shift)
-        grid_name = (backend.GRID_NAME if values.get('exact', False) else backend.PORTAL_GRID_NAME) if mode == 'Gold' else backend.BULLET_GRID_NAME
-        grid = (output / grid_name).read_bytes()
         try:
-            if mode == 'Fortune':
-                data, plan = backend.combine(grid, plan)
-            else:
-                component, label = ((backend.PORTAL_NAME, 'Portal-array schematic:') if mode == 'Gold'
-                                    else (backend.VILLAGE_NAME, 'Village schematic:'))
-                data, plan = backend.combine(grid, plan, (output / component).read_bytes(), label)
+            data, plan = backend.prepared_files(output, shift)
         except ValueError as error:
             if str(error).startswith(mob_batch.PLACEMENT_ERRORS):
                 raise mob_batch.PlacementRejected(str(error)) from error

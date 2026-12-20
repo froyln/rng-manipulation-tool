@@ -43,7 +43,7 @@ def identity():
                 raise ValueError('Experimental pass implementation changed; restore its registered version or review a new registration.')
         return REPO/record['engine'],digest(REGISTRATION)
     except FileNotFoundError as error:
-        raise ValueError('Experimental pass engine/registration missing; run python3 tools/rng_finder/build_engines.py: '+str(error)) from None
+        raise ValueError('Experimental pass engine/registration missing; run cargo run --locked --manifest-path tools/rng_finder/witch/Cargo.toml --bin build-engines: '+str(error)) from None
 
 
 def validate(scene):

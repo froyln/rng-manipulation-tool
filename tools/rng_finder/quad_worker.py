@@ -39,7 +39,7 @@ def identity():
                 raise ValueError('Schedule implementation identity changed; restore the registered files or review a new registration.')
         return REPO / registration['engine'], digest(REGISTRATION)
     except FileNotFoundError as error:
-        raise ValueError('Schedule engine/registration missing. Run python3 tools/rng_finder/build_engines.py. ' + str(error)) from None
+        raise ValueError('Schedule engine/registration missing. Run cargo run --locked --manifest-path tools/rng_finder/witch/Cargo.toml --bin build-engines. ' + str(error)) from None
 
 
 def validate(values):

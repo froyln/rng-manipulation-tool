@@ -37,7 +37,7 @@ def run(path, output, emit):
     try:
         result = core.run(request)
     except FileNotFoundError as failure:
-        raise ValueError('Build the calculators with python3 tools/rng_finder/build_engines.py. ' + str(failure)) from None
+        raise ValueError('Build the calculators with cargo run --locked --manifest-path tools/rng_finder/witch/Cargo.toml --bin build-engines. ' + str(failure)) from None
     if read_request(path)[1] != digest:
         raise ValueError('Request changed during calculation. Run arithmetic again.')
     if core.profile_identity(request['profile'])['fingerprint'] != result['local_build']:

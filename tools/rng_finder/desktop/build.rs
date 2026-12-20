@@ -10,7 +10,10 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=../src");
     println!("cargo:rerun-if-changed=src");
-    println!("cargo:rerun-if-changed=../desktop_worker.py");
+    for name in ["batch", "java_runtime", "litematic", "terrain", "witch", "worker", "world"] {
+        println!("cargo:rerun-if-changed=../{name}/src");
+        println!("cargo:rerun-if-changed=../{name}/Cargo.toml");
+    }
     let revision = Command::new("git").args(["describe", "--always", "--dirty"])
         .output().ok().filter(|output| output.status.success())
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())

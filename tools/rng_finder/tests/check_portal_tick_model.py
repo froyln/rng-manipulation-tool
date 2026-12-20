@@ -17,7 +17,7 @@ from combine import combine, read_nbt
 with tempfile.TemporaryDirectory(prefix='portal-tick-test-') as directory:
     output = Path(directory) / 'output'
     args = [str(gui.BINARY), '--portal', '12345', '3', '0', '0', '25', '0', '10', str(output), '--portal-tick-model']
-    subprocess.run(args, check=True, capture_output=True)
+    subprocess.run(args, env=gui.assembly_env(), check=True, capture_output=True)
     plan = (output / gui.PLAN_NAME).read_text()
     assert 'Mansion region: 6, 7' in plan
     assert 'Suggested player position: 7512.5, 66, 8968.5' in plan
@@ -51,7 +51,8 @@ with tempfile.TemporaryDirectory(prefix='portal-tick-test-') as directory:
     assert subprocess.run(args + ['--exact-advances'], capture_output=True).returncode != 0
 
     values = dict(seed='12345', difficulty='3', x='0', z='0', radius='25', advances='0', view='10')
-    def check_desktop(values, command, interactive_input, assemble, shifts):
+    def check_desktop(values, command, interactive_input, assemble, shifts, *, generated_only):
+        assert generated_only
         assert max(shifts) + 96 < 256, 'Portal top frame must remain inside the 1.12 build height'
         flags = command(str(output), 0)
         assert '--portal-tick-model' in flags and '--exact-advances' not in flags

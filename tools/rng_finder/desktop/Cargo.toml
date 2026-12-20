@@ -3,7 +3,15 @@ name = "rng-finder-desktop"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+python-reference = []
+registered-witch = ["rng-batch/rng-witch"]
+
 [dependencies]
+rng-export-worker = { path = "../worker" }
+rng-batch = { path = "../batch" }
+rng-witch = { path = "../witch" }
+rng-world = { path = "../world" }
 iced = { version = "=0.14.0", default-features = false, features = ["tiny-skia", "x11", "wayland", "tokio", "advanced"] }
 rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"] }
 serde = { version = "1", features = ["derive"] }
@@ -13,3 +21,7 @@ libc = "0.2"
 [profile.dev]
 debug = 0
 incremental = false
+
+# Pinned JDK files are rehashed for each StrictMath invocation, even in tests.
+[profile.dev.package.sha2]
+opt-level = 3

@@ -1,0 +1,52 @@
+{
+  "schema": "rng-desktop-worker-baseline-v1",
+  "cases": [
+    {
+      "name": "signed seed at i64 minimum",
+      "directories": [
+        "Synthetic save 🌲/region"
+      ],
+      "files": {
+        "Synthetic save 🌲/level.dat": "level-1343"
+      },
+      "request": {
+        "action": "world",
+        "path": "Synthetic save 🌲"
+      },
+      "exit": 0,
+      "events": [
+        {
+          "kind": "world",
+          "seed": "-9223372036854775808",
+          "path": "${ROOT}/Synthetic save 🌲"
+        }
+      ]
+    },
+    {
+      "name": "unsupported save DataVersion",
+      "directories": [
+        "Synthetic save 🌲/region"
+      ],
+      "files": {
+        "Synthetic save 🌲/level.dat": "level-1344"
+      },
+      "request": {
+        "action": "world",
+        "path": "Synthetic save 🌲"
+      },
+      "exit": 1,
+      "events": [
+        {
+          "kind": "error",
+          "message": "Cleanup markers require a Java 1.12.2 world save (DataVersion 1343).",
+          "field": null,
+          "batch": null
+        }
+      ]
+    }
+  ],
+  "blobs": {
+    "level-1343": "1f8b08000000000002ffe36260f5492d4bcde1626071492c496466e0065161a945c599f9790c0cacf62c0c5c41897929f9b9c1a9a9290d0c10c0c2c01292999b0ae549303000009f59bc4a47000000",
+    "level-1344": "1f8b08000000000002ffe36260f5492d4bcde1626071492c496466e0065161a945c599f9790c0cac0e2c0c5c41897929f9b9c1a9a9290d0c10c0c2c01292999b0ae549303000006877a8fb47000000"
+  }
+}
