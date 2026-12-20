@@ -53,7 +53,7 @@ rm -- package-standalone.sh
     cargo build --locked --release
     cargo test --locked --release --test world_seed_cli --test worker_pipe
     cargo build --locked "${args[@]}" --manifest-path desktop/Cargo.toml
-    cargo test --locked "${args[@]}" --manifest-path desktop/Cargo.toml --test embedded_export
+    cargo test --locked "${args[@]}" --manifest-path desktop/Cargo.toml --test embedded_export --test validation
     PATH="" RNG_DESKTOP_PLANS=1 target/release/rng-finder --fortune 12345 diamond 3 4 0 0 25 0 10 assembled >/dev/null
     [[ -s assembled/rng-combined.schematic && -s assembled/rng-combined-plan-160.txt ]]
     if printf '%s\n' '{"action":"arithmetic","request_path":"examples/arithmetic.json","output":"unbuilt"}' |
@@ -128,10 +128,10 @@ if [[ ${RNG_TEST_WINDOW:-0} == 1 ]]; then
     RNG_TEST_TERRAIN_WINDOW=1 RNG_TEST_DESKTOP="$app" "$harness/check_native_window.sh"
 fi
 if [[ ${RNG_TEST_MCP:-0} == 1 ]]; then
-    RNG_TEST_TOOL="$tool" python3 "$harness/check_cli_cancel.py"
+    RNG_TEST_TOOL="$tool" "$harness/legacy.sh" python3 tests/check_cli_cancel.py
     RNG_TEST_TOOL="$tool" RNG_TEST_DESKTOP="$app" \
-        python3 "$harness/check_native_processes.py"
-    RNG_TEST_TOOL="$tool" RNG_TEST_DESKTOP="$app" python3 -u "$harness/check_native_desktop.py"
+        "$harness/legacy.sh" python3 tests/check_native_processes.py
+    RNG_TEST_TOOL="$tool" RNG_TEST_DESKTOP="$app" "$harness/legacy.sh" python3 -u tests/check_native_desktop.py
 fi
 # Only the disposable extraction receives a synthetic registered marker.
 sha256sum target/{schedule,pass,advanced}.json > before.sha256

@@ -94,6 +94,8 @@ pub(super) fn inspect_world() -> std::process::ExitCode {
 
 mod export;
 
+const REGISTERED_RUNTIME: &str = "Registered runtime profiles require their dedicated validators.";
+
 pub(super) fn export_worker() -> std::process::ExitCode {
     export::serve(&tool_dir())
 }
@@ -104,32 +106,20 @@ fn embedded(flag: &str) -> Result<Command, String> {
     Ok(worker)
 }
 
-fn standalone_batch(tool: &Path, request: &Value) -> bool {
-    matches!(request["action"].as_str(), Some("mob_batch" | "mob_prepare" | "search"))
-        && matches!(request["mode"].as_str(), Some("Mob" | "Fortune" | "Iron" | "Gold"))
-        && !rng_batch::requires_runtime_validator(tool)
-}
-
-fn native_batch(tool: &Path, request: &Value) -> bool {
-    standalone_batch(tool, request)
-        && !["THREADSTONE_GENERATED_PROFILE", "THREADSTONE_GENERATED_BINDING", "RNG_PYTHON_ASSEMBLY"]
-            .iter().any(|key| std::env::var_os(key).is_some())
-}
-
 pub(super) fn worker_command(tool: &Path, request: &Value) -> Result<Command, String> {
+    let action = request["action"].as_str();
+    let populated_export = request.get("require_populated").is_some();
     // The desktop pins ordinary exports with expected_sha256. A missing
     // Witch snapshot must fail validation in the same worker that created it.
-    let witch_export = request["action"] == "export"
+    let witch_export = action == Some("export")
         && request.get("expected_sha256").is_none()
-        && request.get("require_populated").is_none();
+        && !populated_export;
     let witch_calculation = matches!(
-        request["action"].as_str(),
+        action,
         Some("quad_schedule" | "arithmetic" | "quad_scene" | "quad_perimeter"
-             | "quad_perimeter_search" | "advanced_witch")
+            | "quad_perimeter_search" | "advanced_witch")
     );
-    if (witch_calculation || witch_export)
-        && std::env::var_os("RNG_PYTHON_WITCH").is_none()
-    {
+    if witch_calculation || witch_export {
         // Unit tests run inside the Rust test harness. Cargo also builds the
         // production executable alongside integration tests for worker dispatch.
         #[cfg(test)]
@@ -144,53 +134,46 @@ pub(super) fn worker_command(tool: &Path, request: &Value) -> Result<Command, St
         #[cfg(not(test))]
         return embedded("--witch-worker");
     }
-    if request["action"] == "world" && std::env::var_os("RNG_PYTHON_WORLD").is_none() {
-        return embedded("--world-worker");
-    }
-    if native_batch(tool, request) && std::env::var_os("RNG_PYTHON_BATCH").is_none() {
-        return embedded("--batch-worker");
-    }
-    if request["action"] == "export" && request.get("require_populated").is_some()
-        && !rng_batch::requires_runtime_validator(tool)
-        && std::env::var_os("RNG_PYTHON_EXPORT").as_deref() != Some("1".as_ref())
-    {
-        return embedded("--export-worker");
-    }
-    let ordinary = request["action"] == "export"
-        && request.get("expected_sha256").is_some()
-        && request.get("require_populated").is_none();
-    if !witch_calculation && !matches!(
-        request["action"].as_str(),
-        Some("export" | "world" | "mob_batch" | "mob_prepare" | "search")
-    ) {
-        return Err("Unknown desktop action.".into());
-    }
-    if !ordinary || std::env::var_os("RNG_PYTHON_EXPORT").as_deref() == Some("1".as_ref()) {
-        return reference_worker(tool);
-    }
-    if let Some(path) = std::env::var_os("RNG_EXPORT_WORKER") {
-        if !Path::new(&path).is_absolute() {
-            return Err("RNG_EXPORT_WORKER must be an absolute executable path.".into());
+    match action {
+        Some("world") => embedded("--world-worker"),
+        Some("mob_batch" | "mob_prepare" | "search") => {
+            if !matches!(
+                request["mode"].as_str(),
+                Some("Mob" | "Fortune" | "Iron" | "Gold")
+            ) {
+                return Err("Unknown desktop batch mode.".into());
+            }
+            if rng_batch::requires_runtime_validator(tool) {
+                return Err(REGISTERED_RUNTIME.into());
+            }
+            if ["THREADSTONE_GENERATED_PROFILE", "THREADSTONE_GENERATED_BINDING"]
+                .iter()
+                .any(|key| std::env::var_os(key).is_some())
+            {
+                return Err(
+                    "Generated runtime overrides are unavailable for standalone desktop requests."
+                        .into(),
+                );
+            }
+            embedded("--batch-worker")
         }
-        return Ok(Command::new(path));
+        Some("export") if populated_export => {
+            if rng_batch::requires_runtime_validator(tool) {
+                return Err(REGISTERED_RUNTIME.into());
+            }
+            embedded("--export-worker")
+        }
+        Some("export") => {
+            if let Some(path) = std::env::var_os("RNG_EXPORT_WORKER") {
+                if !Path::new(&path).is_absolute() {
+                    return Err("RNG_EXPORT_WORKER must be an absolute executable path.".into());
+                }
+                return Ok(Command::new(path));
+            }
+            embedded("--export-worker")
+        }
+        _ => Err("Unknown desktop action.".into()),
     }
-    embedded("--export-worker")
-}
-
-#[cfg(not(feature = "python-reference"))]
-fn reference_worker(_tool: &Path) -> Result<Command, String> {
-    Err("This build has no Python worker. Clear rollback overrides or use the checkout that owns the registration.".into())
-}
-
-#[cfg(feature = "python-reference")]
-fn reference_worker(tool: &Path) -> Result<Command, String> {
-    let script = tool.join("desktop_worker.py");
-    if !script.is_file() {
-        return Err("This installation has no Python worker. Clear rollback overrides or use the checkout that owns the registration.".into());
-    }
-    let mut python = Command::new("python3");
-    python.arg(script);
-    Ok(python)
 }
 
 pub struct Worker {
@@ -325,7 +308,7 @@ pub fn arithmetic_request() -> PathBuf {
 
 #[cfg(test)]
 mod routing_tests {
-    use super::standalone_batch;
+    use super::{worker_command, REGISTERED_RUNTIME};
     use serde_json::json;
     use std::fs;
 
@@ -336,35 +319,45 @@ mod routing_tests {
         for action in ["mob_batch", "mob_prepare", "search"] {
             for mode in ["Mob", "Fortune", "Iron", "Gold"] {
                 let request = json!({"action":action,"mode":mode,"values":{"world":"fixture"}});
-                assert!(standalone_batch(&tool, &request));
+                let command = worker_command(&tool, &request).unwrap();
+                assert_eq!(command.get_args().next(), Some("--batch-worker".as_ref()));
                 let binding = tool.join("populated-dynamic-binding.json");
                 fs::write(&binding, b"invalid").unwrap();
-                assert!(!standalone_batch(&tool, &request));
+                assert_eq!(worker_command(&tool, &request).unwrap_err(), REGISTERED_RUNTIME);
                 fs::remove_file(binding).unwrap();
             }
         }
-        assert!(!standalone_batch(&tool, &json!({"action":"mob_batch","mode":"Witch"})));
-        assert!(!standalone_batch(&tool, &json!({"action":"export","mode":"Gold"})));
+        assert!(worker_command(&tool, &json!({"action":"mob_batch","mode":"Witch"})).is_err());
         fs::write(tool.join("populated-reference-binding.json"), b"invalid").unwrap();
-        if std::env::var_os("RNG_PYTHON_EXPORT").as_deref() != Some("1".as_ref()) {
-            let export = json!({"action":"export","expected_sha256":{},"require_populated":true});
-            let command = super::worker_command(&tool, &export).unwrap();
-            assert_eq!(command.get_args().next(), Some("--export-worker".as_ref()));
-            let dynamic = tool.join("populated-dynamic-binding.json");
-            fs::write(&dynamic, b"invalid").unwrap();
-            assert!(super::worker_command(&tool, &export).is_err());
-            fs::remove_file(dynamic).unwrap();
-        }
+        let export = json!({"action":"export","expected_sha256":{},"require_populated":true});
+        let command = worker_command(&tool, &export).unwrap();
+        assert_eq!(command.get_args().next(), Some("--export-worker".as_ref()));
         let request = json!({"action":"search","mode":"Gold"});
-        assert!(standalone_batch(&tool, &request));
+        let command = worker_command(&tool, &request).unwrap();
+        assert_eq!(command.get_args().next(), Some("--batch-worker".as_ref()));
         fs::write(tool.join("generated-runtime-binding.json"), b"invalid").unwrap();
-        assert!(super::worker_command(&tool, &request).unwrap_err().contains("no Python worker"));
-        fs::write(tool.join("desktop_worker.py"), b"").unwrap();
-        let validator = super::worker_command(&tool, &request);
-        #[cfg(feature = "python-reference")]
-        assert_eq!(validator.unwrap().get_program(), "python3");
-        #[cfg(not(feature = "python-reference"))]
-        assert!(validator.unwrap_err().contains("no Python worker"));
+        for request in [request, export] {
+            assert_eq!(worker_command(&tool, &request).unwrap_err(), REGISTERED_RUNTIME);
+        }
         fs::remove_dir_all(tool).unwrap();
+    }
+
+    #[test]
+    fn world_and_witch_actions_use_embedded_workers() {
+        let tool = super::tool_dir();
+        let world = worker_command(&tool, &json!({"action":"world"})).unwrap();
+        assert_eq!(world.get_args().next(), Some("--world-worker".as_ref()));
+        for action in [
+            "quad_schedule",
+            "arithmetic",
+            "quad_scene",
+            "quad_perimeter",
+            "quad_perimeter_search",
+            "advanced_witch",
+            "export",
+        ] {
+            let command = worker_command(&tool, &json!({"action":action})).unwrap();
+            assert_eq!(command.get_args().next(), Some("--witch-worker".as_ref()));
+        }
     }
 }

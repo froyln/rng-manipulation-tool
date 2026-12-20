@@ -17,7 +17,7 @@ SHA256:
 69dfe99227086ac92cadb928588974ad53786eb096ce3994c9d381193609a42a  sources/AutoSaveDetector.schematic
 ```
 
-`tools/rng_finder/reference/prepare_tile_grid.py` creates the adapted1.12research copies: blue terracotta supports, legacy tile-entity ID conversion, removal of original debug blocks/button, accidentally captured trees/plants and obsolete button delay. The desktop adds its own connected lever/detector routes. The originals remain unchanged. The older tutorial's1.7region and chunk-order rules are not substituted for the1.12.2model.
+The historical `reference/prepare_tile_grid.py` script created the adapted1.12research copies: blue terracotta supports, legacy tile-entity ID conversion, removal of original debug blocks/button, accidentally captured trees/plants and obsolete button delay. The desktop adds its own connected lever/detector routes. The originals remain unchanged. The older tutorial's1.7region and chunk-order rules are not substituted for the1.12.2model.
 
 ## Xcom: original loading-grid reference
 
@@ -29,7 +29,7 @@ RandomFT's Pigman tools and tick-order explanations informed the1.12research; Co
 
 ## Shared-detector derived Xcom asset
 
-`tools/rng_finder/reference/prepare_shared_detector.py` derives `xcom-shared-detector-grid.schematic` from the unchanged Xcom original, removing 206 obsolete non-air detector/feed blocks and 12 comparators while preserving the loading lattice. It reuses Command’s already adapted sand detector. Original attribution and redistribution limitations above remain unchanged.
+The historical `reference/prepare_shared_detector.py` script derived `xcom-shared-detector-grid.schematic` from the unchanged Xcom original, removing 206 obsolete non-air detector/feed blocks and 12 comparators while preserving the loading lattice. It reuses Command’s already adapted sand detector. Original attribution and redistribution limitations above remain unchanged.
 
 The desktop crate depends on Iced and RFD as declared in its Cargo manifest/lockfile; their upstream licenses apply. Minecraft binaries, decompiled runtime code and private research worlds/logs are not distributed.
 
@@ -37,4 +37,15 @@ The desktop crate depends on Iced and RFD as declared in its Cargo manifest/lock
 
 The Mob, Fortune and Iron reference in `tools/rng_finder/reference/bullet-hopper-grid.schematic` is a legacy format conversion of the supplied `bullet_hopper_grid (1).litematic`. Its metadata credits Slowik. The conversion preserves 35,931 non-air blocks and 1,845 block entities. No upstream license or revision accompanied the original. No ownership is claimed.
 
-For a private conversion comparison, place the original at `sources/bullet-hopper-grid.litematic` (SHA-256 `fe99c50bb6bbdb588979ebe1083427d220eea0ee615b1a5c0ebc55c6fa19f47d`). Run `python3 tools/rng_finder/tests/check_bullet_grid.py` with the MCP runtime. The original file is not required for normal use.
+For a private conversion comparison, set `BULLET_ORIGINAL` to the absolute path
+of the original Litematic (SHA-256
+`fe99c50bb6bbdb588979ebe1083427d220eea0ee615b1a5c0ebc55c6fa19f47d`).
+With MCP configured, copy it into the historical runner's temporary source tree
+and run the comparison.
+
+```sh
+tools/rng_finder/tests/legacy.sh bash -ec '
+  cp -- "$1" ../../sources/bullet-hopper-grid.litematic
+  python3 -B tests/check_bullet_grid.py
+' bash "$BULLET_ORIGINAL"
+```

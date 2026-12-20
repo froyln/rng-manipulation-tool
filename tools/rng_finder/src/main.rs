@@ -1248,33 +1248,12 @@ fn export_checkpoint() -> io::Result<()> {
     Ok(())
 }
 
-// The legacy assembler remains selectable for differential verification.
 fn finish_detector_export(path: &Path, layout: Layout) -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(feature = "python-reference")]
-    if std::env::var_os("RNG_PYTHON_ASSEMBLY").is_some() {
-        return reference_detector_export(path);
-    }
     rng_finder::finish_with_checkpoint(path, layout, std::env::var_os("RNG_DESKTOP_PLANS").is_some(), export_checkpoint)
         .map_err(|error| format!("Shared detector export failed: {error}").into())
 }
 
-#[cfg(feature = "python-reference")]
-fn reference_detector_export(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    // A packaged calculator has no rollback script. Never search parent checkouts.
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("export_shared_detector.py");
-    if !script.is_file() {
-        return Err("Python assembly is unavailable in this installation. Unset RNG_PYTHON_ASSEMBLY.".into());
-    }
-    let output = std::process::Command::new(if cfg!(windows) { "python" } else { "python3" })
-        .arg(script).arg(path).output()?;
-    if !output.status.success() {
-        return Err(format!("Shared detector export failed: {}", String::from_utf8_lossy(&output.stderr)).into());
-    }
-    Ok(())
-}
-
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(not(feature = "python-reference"))]
     if std::env::var_os("RNG_PYTHON_ASSEMBLY").is_some() {
         return Err("Unset RNG_PYTHON_ASSEMBLY. This build excludes the Python reference assembler.".into());
     }

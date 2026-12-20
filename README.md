@@ -7,7 +7,7 @@ The current Pigman template omits accidentally captured trees/plants and the obs
 ## Requirements
 
 - Rust/Cargo to build the calculator.
-- Python 3.11 or later is optional for differential tests, rollback and separately registered runtime profiles. The standalone Rust build and desktop do not require a Python interpreter.
+- Python 3.11 or later is optional for historical test harnesses in a full Git checkout.
 - Linux desktop with a file-dialog portal or Zenity fallback for the Rust UI; other platforms are not yet verified.
 - A JDK (`java` and `javac`) and a locally prepared **MCP stable-39, Minecraft 1.12.2 deobfuscated runtime** with its dependencies for desktop terrain scanning and native palette conversion. Java 8 was used for gameplay tests. Minecraft binaries and decompiled game code are not included.
 
@@ -19,9 +19,9 @@ From a full Linux checkout, run `tools/rng_finder/package-standalone.sh > rng-fi
 Extract with `tar -xzf rng-finder.tar.gz` in an empty directory and enter
 `rng-finder`. Build there. If you move the tree, rebuild the executables
 and local engine registrations. The archive includes Rust sources, Java
-helpers, public examples, build references and attribution. Python rollback
-scripts, differential tests and externally registered profiles are available
-only in their respective development checkouts.
+helpers, public examples, build references and attribution. The historical
+test runner requires a full Git checkout. Registered profiles reside in their
+own installations.
 
 ## Build and launch
 
@@ -39,7 +39,7 @@ The Rust desktop has six tabs. Mob, Fortune, Iron and Gold share world and serve
 
 Use Ctrl+Enter to search, Escape to cancel and Ctrl+S to export. Tab/Shift+Tab moves focus; Enter/Space activates buttons and Left/Right changes focused tabs or choices. Review coordinates, build requirements and the complete plan before export. Existing files are never overwritten. [Earlier interface preview and verification](docs/interface/IMPLEMENTATION.md).
 
-The desktop runs searches, saved-world inspection, schematic assembly, Witch calculators and exports in Rust worker processes. Java supplies Minecraft terrain, native block properties and pinned StrictMath results. Separately registered generated or populated runtime profiles stay on their existing validators. Default binaries exclude Python dispatch. Development checkouts can enable [reference builds for differential testing](tools/rng_finder/README.md#reference-builds-for-differential-testing). The former Tkinter interface has been removed. Select a saved world through the Rust desktop.
+The desktop runs searches, saved-world inspection, schematic assembly, Witch calculators and exports in Rust worker processes. Java supplies Minecraft terrain, native block properties and pinned StrictMath results. Separately registered generated or populated runtime profiles stay on their existing validators. Select a saved world through the Rust desktop.
 
 Configure the deobfuscated runtime before searching in the desktop. By default the scanner looks under `$GRADLE_USER_HOME/caches` (or `~/.gradle/caches`) for:
 
@@ -97,9 +97,9 @@ The standalone scanner uses MCP base generation with structures enabled. It pref
 ## Verification
 
 Build the local engines before running the desktop tests. The Rust test
-commands work in the source archive. Python checks require the development
-checkout. See [standalone package verification](tools/rng_finder/README.md#standalone-verification)
-for the clean build, virtual display and process tracing checks.
+commands work in the source archive. The full checkout also supports clean
+archive builds, virtual display tests and process tracing.
+[Standalone package verification](tools/rng_finder/README.md#standalone-verification).
 
 ```sh
 cargo test --locked --manifest-path tools/rng_finder/Cargo.toml
@@ -107,35 +107,19 @@ cargo test --locked --manifest-path tools/rng_finder/desktop/Cargo.toml -- --tes
 for crate in worker java_runtime terrain litematic world batch witch; do
   cargo test --locked --manifest-path "tools/rng_finder/$crate/Cargo.toml" || exit 1
 done
-python3 tools/rng_finder/tests/check_rust_world.py
-python3 tools/rng_finder/tests/check_cli_cancel.py
-python3 tools/rng_finder/tests/check_rust_witch.py
-python3 tools/rng_finder/tests/check_desktop_worker.py
-python3 tools/rng_finder/tests/check_rust_assembly.py
-python3 tools/rng_finder/tests/test_quad_schedule.py
-python3 tools/rng_finder/tests/check_autosave_schematic.py
-python3 tools/rng_finder/tests/check_combined_schematic.py
 ```
 
-With the configured MCP runtime:
+Historical Python tests and reference preparation scripts run in a temporary
+copy of the pinned source tree. For example:
 
 ```sh
-cargo build --release --locked --manifest-path tools/rng_finder/batch/Cargo.toml
-python3 tools/rng_finder/tests/check_rust_batch.py
-python3 tools/rng_finder/tests/check_rust_inventory.py
-python3 tools/rng_finder/tests/check_terrain_scan.py
-python3 tools/rng_finder/tests/check_candidate_batch.py
-python3 tools/rng_finder/tests/check_bullet_export.py
-python3 tools/rng_finder/tests/check_portal_tick_model.py
-python3 tools/rng_finder/tests/check_portal_successes.py
-python3 tools/rng_finder/tests/check_portal_water.py
-python3 tools/rng_finder/tests/check_shared_detector.py
-python3 tools/rng_finder/tests/check_mob_roof.py
-python3 tools/rng_finder/tests/check_combined_litematic.py
-python3 tools/rng_finder/tests/check_rng_cleanup.py
+tools/rng_finder/tests/legacy.sh python3 -B tests/check_rust_assembly.py
 ```
 
-Build the release binary before Python checks. Additional focused checks are in `tools/rng_finder/tests/`. These are script-based checks, not all discoverable by unittest. See [validation limits](docs/VALIDATION.md) and [source attribution](THIRD_PARTY.md).
+[Historical checks](tools/rng_finder/README.md#historical-checks-and-reference-preparation)
+explain how to build the pinned binaries and how supported harnesses can
+test binaries from the current checkout. See also
+[validation limits](docs/VALIDATION.md) and [source attribution](THIRD_PARTY.md).
 
 Portal CLI searches accept `--portal-successes 1`, `2` or `3` (default1), for example:
 
