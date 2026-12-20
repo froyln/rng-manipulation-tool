@@ -1,0 +1,161 @@
+{
+  "schema": "rng-desktop-worker-baseline-v1",
+  "cases": [
+    {
+      "name": "ordinary schematic export",
+      "directories": [
+        "destination"
+      ],
+      "files": {
+        "source/rng-combined.schematic": "schematic",
+        "source/rng-finder-plan.txt": "plan"
+      },
+      "request": {
+        "action": "export",
+        "source": "source",
+        "destination": "destination",
+        "expected_sha256": {
+          "rng-combined.schematic": "be88743555f0fb795c32ed7be2c6590f5aedc100b7ec55e459d276a208283b89",
+          "rng-finder-plan.txt": "d42ca012f10acd23bad7892e6c168c4f0341b0bd2bde90b7bb42e28641fc7dfe"
+        }
+      },
+      "exit": 0,
+      "events": [
+        {
+          "kind": "exported",
+          "paths": [
+            "destination/rng-combined.schematic",
+            "destination/rng-finder-plan.txt"
+          ]
+        }
+      ],
+      "outputs": {
+        "destination/rng-combined.schematic": "be88743555f0fb795c32ed7be2c6590f5aedc100b7ec55e459d276a208283b89",
+        "destination/rng-finder-plan.txt": "d42ca012f10acd23bad7892e6c168c4f0341b0bd2bde90b7bb42e28641fc7dfe"
+      }
+    },
+    {
+      "name": "ordinary litematic export",
+      "directories": [
+        "destination"
+      ],
+      "files": {
+        "source/rng-combined.litematic": "litematic",
+        "source/rng-finder-plan.txt": "plan"
+      },
+      "request": {
+        "action": "export",
+        "source": "source",
+        "destination": "destination",
+        "expected_sha256": {
+          "rng-combined.litematic": "a08329eb6b5475bfd205f9bb94a8e3c89fb69be9e02081c7a746742601330080",
+          "rng-finder-plan.txt": "d42ca012f10acd23bad7892e6c168c4f0341b0bd2bde90b7bb42e28641fc7dfe"
+        }
+      },
+      "exit": 0,
+      "events": [
+        {
+          "kind": "exported",
+          "paths": [
+            "destination/rng-combined.litematic",
+            "destination/rng-finder-plan.txt"
+          ]
+        }
+      ],
+      "outputs": {
+        "destination/rng-combined.litematic": "a08329eb6b5475bfd205f9bb94a8e3c89fb69be9e02081c7a746742601330080",
+        "destination/rng-finder-plan.txt": "d42ca012f10acd23bad7892e6c168c4f0341b0bd2bde90b7bb42e28641fc7dfe"
+      }
+    },
+    {
+      "name": "changed plan rejected with no partial export",
+      "directories": [
+        "destination"
+      ],
+      "files": {
+        "source/rng-combined.schematic": "schematic",
+        "source/rng-finder-plan.txt": "changed"
+      },
+      "request": {
+        "action": "export",
+        "source": "source",
+        "destination": "destination",
+        "expected_sha256": {
+          "rng-combined.schematic": "be88743555f0fb795c32ed7be2c6590f5aedc100b7ec55e459d276a208283b89",
+          "rng-finder-plan.txt": "d42ca012f10acd23bad7892e6c168c4f0341b0bd2bde90b7bb42e28641fc7dfe"
+        }
+      },
+      "exit": 1,
+      "events": [
+        {
+          "kind": "error",
+          "message": "Candidate changed. Find the candidate again.",
+          "field": null,
+          "batch": null
+        }
+      ]
+    },
+    {
+      "name": "missing plan rejected",
+      "directories": [
+        "destination"
+      ],
+      "files": {
+        "source/rng-combined.schematic": "schematic"
+      },
+      "request": {
+        "action": "export",
+        "source": "source",
+        "destination": "destination",
+        "expected_sha256": {
+          "rng-combined.schematic": "be88743555f0fb795c32ed7be2c6590f5aedc100b7ec55e459d276a208283b89",
+          "rng-finder-plan.txt": "d42ca012f10acd23bad7892e6c168c4f0341b0bd2bde90b7bb42e28641fc7dfe"
+        }
+      },
+      "exit": 1,
+      "events": [
+        {
+          "kind": "error",
+          "message": "Completed candidate files are missing. Find the candidate again.",
+          "field": null,
+          "batch": null
+        }
+      ]
+    },
+    {
+      "name": "required populated marker missing",
+      "directories": [
+        "destination"
+      ],
+      "files": {
+        "source/rng-combined.litematic": "litematic",
+        "source/rng-finder-plan.txt": "plan"
+      },
+      "request": {
+        "action": "export",
+        "source": "source",
+        "destination": "destination",
+        "expected_sha256": {
+          "rng-combined.litematic": "a08329eb6b5475bfd205f9bb94a8e3c89fb69be9e02081c7a746742601330080",
+          "rng-finder-plan.txt": "d42ca012f10acd23bad7892e6c168c4f0341b0bd2bde90b7bb42e28641fc7dfe"
+        },
+        "require_populated": true
+      },
+      "exit": 1,
+      "events": [
+        {
+          "kind": "error",
+          "message": "Populated cleanup marker missing. Find the candidate again.",
+          "field": null,
+          "batch": null
+        }
+      ]
+    }
+  ],
+  "blobs": {
+    "schematic": "1f8b08000000000002ffe362e00c4ece48cd4d2cc94c66661008aecc2bc94805b2dd322b4a4a8b52191818181900a50266be24000000",
+    "litematic": "1f8b08000000000002ffe36260e062600f4a4dcfcccf2b666000009ad05e8b0f000000",
+    "plan": "506c6179657220706f736974696f6e3a202d312e352c2036342c20322e350d0a4669787475726520706c616e20e28094207075626c69632073616d706c652e0d0a",
+    "changed": "416c7465726564206166746572207365617263680a"
+  }
+}

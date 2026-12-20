@@ -20,7 +20,8 @@ with tempfile.TemporaryDirectory(prefix='portal-successes-') as tmp:
         assert 'Mansion region: 0, 0' in plan
         if required>1:assert 'only reports the first success' not in plan
         values=dict(seed=str(seed),difficulty='3',x='0',z='0',radius='0',advances='0',view='10',successes=f'{required}/3')
-        def capture(values,build,*rest):
+        def capture(values,build,*rest,generated_only):
+            assert generated_only
             flags=build(str(out),0)
             assert flags[flags.index('--portal-successes')+1]==str(required)
             return b'unchanged',plan

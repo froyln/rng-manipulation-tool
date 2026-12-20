@@ -7,11 +7,21 @@ The current Pigman template omits accidentally captured trees/plants and the obs
 ## Requirements
 
 - Rust/Cargo to build the calculator.
-- Python 3.11 or later for the headless assembly/terrain worker; no pip packages required.
+- Python 3.11 or later is optional for differential tests, rollback and separately registered runtime profiles. The standalone Rust build and desktop do not require a Python interpreter.
 - Linux desktop with a file-dialog portal or Zenity fallback for the Rust UI; other platforms are not yet verified.
 - A JDK (`java` and `javac`) and a locally prepared **MCP stable-39, Minecraft 1.12.2 deobfuscated runtime** with its dependencies for desktop terrain scanning and native palette conversion. Java 8 was used for gameplay tests. Minecraft binaries and decompiled game code are not included.
 
-The command-line calculator works without the Minecraft runtime. The Mob, Fortune, Iron and Gold desktop searches require it, including when a saved world is selected. The Witch calculators take explicit inputs and have separate requirements below.
+The command-line calculator and connected schematic exports run in Rust without Python or the Minecraft runtime. Mob, Fortune, Iron and Gold desktop searches require the Java MCP runtime, including when a saved world is selected. The Witch calculators take explicit inputs and have separate requirements below.
+
+## Standalone source archive
+
+From a full Linux checkout, run `tools/rng_finder/package-standalone.sh > rng-finder.tar.gz`.
+Extract with `tar -xzf rng-finder.tar.gz` in an empty directory and enter
+`rng-finder`. Build there. If you move the tree, rebuild the executables
+and local engine registrations. The archive includes Rust sources, Java
+helpers, public examples, build references and attribution. Python rollback
+scripts, differential tests and externally registered profiles are available
+only in their respective development checkouts.
 
 ## Build and launch
 
@@ -19,17 +29,19 @@ From the repository root:
 
 ```sh
 cargo build --release --locked --manifest-path tools/rng_finder/Cargo.toml
-python3 tools/rng_finder/build_engines.py
+cargo run --locked --manifest-path tools/rng_finder/witch/Cargo.toml --bin build-engines
 cargo run --release --locked --manifest-path tools/rng_finder/desktop/Cargo.toml
 ```
+
+After building, run `tools/rng_finder/launch-local.sh --preflight` for a JSON readiness report. It probes Java terrain and block conversion without opening a save. Check the StrictMath details before using a Witch calculation that needs a pinned Java build. Run `tools/rng_finder/launch-local.sh` to reopen the desktop without rebuilding.
 
 The Rust desktop has six tabs. Mob, Fortune, Iron and Gold share world and server inputs. Each mode keeps its own settings. Mob ranks terrain-accepted candidates by conditional output and AFK distance. Wait for the batch to finish before treating the first row as the final recommendation. Check rejected rows for clearance problems. Use the plan's player coordinates when they differ from a marker or start platform.
 
 Use Ctrl+Enter to search, Escape to cancel and Ctrl+S to export. Tab/Shift+Tab moves focus; Enter/Space activates buttons and Left/Right changes focused tabs or choices. Review coordinates, build requirements and the complete plan before export. Existing files are never overwritten. [Earlier interface preview and verification](docs/interface/IMPLEMENTATION.md).
 
-The Rust desktop starts `desktop_worker.py` with `python3` for searches, terrain checks and exports. The former Tkinter interface has been removed. Select a saved world through the Rust desktop.
+The desktop runs searches, saved-world inspection, schematic assembly, Witch calculators and exports in Rust worker processes. Java supplies Minecraft terrain, native block properties and pinned StrictMath results. Separately registered generated or populated runtime profiles stay on their existing validators. Default binaries exclude Python dispatch. Development checkouts can enable [reference builds for differential testing](tools/rng_finder/README.md#reference-builds-for-differential-testing). The former Tkinter interface has been removed. Select a saved world through the Rust desktop.
 
-Configure the deobfuscated runtime before searching in either GUI. By default the scanner looks under `$GRADLE_USER_HOME/caches` (or `~/.gradle/caches`) for:
+Configure the deobfuscated runtime before searching in the desktop. By default the scanner looks under `$GRADLE_USER_HOME/caches` (or `~/.gradle/caches`) for:
 
 ```text
 minecraft/net/minecraft/minecraft/1.12.2/stable/39/minecraftBin-1.12.2.jar
@@ -51,13 +63,30 @@ For the standalone interactive calculator:
 cargo run --release --manifest-path tools/rng_finder/Cargo.toml
 ```
 
+### Read a saved seed from the CLI
+
+Set `SAVE` to a Java 1.12.2 save directory containing `level.dat` and `region/`.
+The reader prints the signed decimal seed and exits with an error if inspection fails.
+It leaves the save untouched. The following Fortune search uses only the seed.
+Use the desktop for terrain inspection and cleanup.
+
+```sh
+seed=$(tools/rng_finder/target/release/rng-finder --world-seed "$SAVE") || exit 1
+tools/rng_finder/target/release/rng-finder --fortune "$seed" diamond 3 4 0 0 25 0 10 out
+```
+
 ## Witch calculators
 
-Run `python3 tools/rng_finder/build_engines.py` after changing calculator sources, examples or toolchains. This builds the four local Rust examples and records file hashes under `tools/rng_finder/target/`. The desktop rechecks these before export. A local build identifies what ran. It does not certify gameplay results.
+Run `cargo run --locked --manifest-path tools/rng_finder/witch/Cargo.toml --bin build-engines` after changing calculator sources, examples or toolchains. This builds the four local Rust examples and records file hashes under `tools/rng_finder/target/`. The desktop rechecks these before export. A local build identifies what ran. It does not certify gameplay results.
 
 * **Quad Witch** can enumerate reset and advance schedules. For declared world or global RNG draws, choose Arithmetic request and use `examples/arithmetic.json` under the tool directory. The example reproduces Java Random's first signed integer for seed zero. Enter the internal state for each draw. Laboratory evidence replay, entity initialization and chunk proposals are unavailable in this standalone arithmetic profile.
 * **Perimeter request** and **Perimeter search** take `examples/example-request.json` and `examples/example-positive-search.json` respectively. These describe synthetic geometry. A missing input can make a path unavailable. Compare each candidate's status before using the ranking.
 * **Advanced Witch RNG** compares finite declared scenarios. See `examples/advanced-witch.json`. Gaussian paths depend on exact JDK files. The positive perimeter example and Advanced calculations use the OpenJDK 8u514 files listed in `examples/strict-runtime.json`. Historical perimeter requests keep their separate JDK check.
+
+To use a trusted JDK outside the default system path, set
+`RNG_PINNED_JDK8U514_HOME` for the 8u514 profile or `RNG_PINNED_JDK8_HOME`
+for the legacy profile. Both require absolute, resolved installation paths
+and retain the original file checks. See [JDK verification](tools/rng_finder/README.md#locate-pinned-jdk-8-installations).
 
 These calculations do not measure sustained farm output. No world, live capture or private runtime installation is included.
 
@@ -67,10 +96,22 @@ The standalone scanner uses MCP base generation with structures enabled. It pref
 
 ## Verification
 
+Build the local engines before running the desktop tests. The Rust test
+commands work in the source archive. Python checks require the development
+checkout. See [standalone package verification](tools/rng_finder/README.md#standalone-verification)
+for the clean build, virtual display and process tracing checks.
+
 ```sh
-cargo test --manifest-path tools/rng_finder/Cargo.toml
-cargo test --locked --manifest-path tools/rng_finder/desktop/Cargo.toml
+cargo test --locked --manifest-path tools/rng_finder/Cargo.toml
+cargo test --locked --manifest-path tools/rng_finder/desktop/Cargo.toml -- --test-threads=1
+for crate in worker java_runtime terrain litematic world batch witch; do
+  cargo test --locked --manifest-path "tools/rng_finder/$crate/Cargo.toml" || exit 1
+done
+python3 tools/rng_finder/tests/check_rust_world.py
+python3 tools/rng_finder/tests/check_cli_cancel.py
+python3 tools/rng_finder/tests/check_rust_witch.py
 python3 tools/rng_finder/tests/check_desktop_worker.py
+python3 tools/rng_finder/tests/check_rust_assembly.py
 python3 tools/rng_finder/tests/test_quad_schedule.py
 python3 tools/rng_finder/tests/check_autosave_schematic.py
 python3 tools/rng_finder/tests/check_combined_schematic.py
@@ -79,6 +120,9 @@ python3 tools/rng_finder/tests/check_combined_schematic.py
 With the configured MCP runtime:
 
 ```sh
+cargo build --release --locked --manifest-path tools/rng_finder/batch/Cargo.toml
+python3 tools/rng_finder/tests/check_rust_batch.py
+python3 tools/rng_finder/tests/check_rust_inventory.py
 python3 tools/rng_finder/tests/check_terrain_scan.py
 python3 tools/rng_finder/tests/check_candidate_batch.py
 python3 tools/rng_finder/tests/check_bullet_export.py

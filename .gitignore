@@ -15,3 +15,12 @@ output/
 # Java runtime logs and rotated archives
 logs/
 *.log.gz
+
+# Only Rust sources and manifests belong in the saved-world reader crate.
+!/tools/rng_finder/world/
+/tools/rng_finder/world/*
+!/tools/rng_finder/world/Cargo.toml
+!/tools/rng_finder/world/Cargo.lock
+!/tools/rng_finder/world/src/
+/tools/rng_finder/world/src/*
+!/tools/rng_finder/world/src/*.rs

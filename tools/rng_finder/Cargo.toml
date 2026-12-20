@@ -3,7 +3,16 @@ name = "rng-finder"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+python-reference = []
+
 [dependencies]
+rng-world = { path = "world" }
+flate2 = "1"
+valence_nbt = { version = "0.8", features = ["binary", "preserve_order"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [[example]]
 name = "nether-roof"

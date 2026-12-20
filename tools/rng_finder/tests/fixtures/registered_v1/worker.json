@@ -1,0 +1,30 @@
+{
+  "schema": "registered-worker-v1",
+  "revision": "db814349cc0ab489606688bcc5b10eee58c4632a",
+  "cases": [
+    {
+      "name": "seed",
+      "request": {"action": "world", "path": "Test save 🌲"},
+      "exit": 0,
+      "event": {"kind": "world", "path": "${ROOT}/Test save 🌲", "seed": "-12345"}
+    },
+    {
+      "name": "export",
+      "request": {"action": "export", "source": "source", "destination": "${ROOT}/destination"},
+      "exit": 0,
+      "event": {"kind": "exported", "paths": ["${ROOT}/destination/rng-combined.schematic", "${ROOT}/destination/rng-finder-plan.txt"]}
+    },
+    {
+      "name": "invalid",
+      "request": {"action": "search", "mode": "Gold", "output": "unused", "values": {"seed": "9", "successes": "4/3"}},
+      "exit": 1,
+      "event": {"kind": "error", "field": "successes", "batch": null, "message": "Choose 1/3, 2/3 or 3/3 passing checks."}
+    },
+    {
+      "name": "cancel",
+      "partial": "{",
+      "exit": 0,
+      "event": {"kind": "cancelled", "batch": null}
+    }
+  ]
+}

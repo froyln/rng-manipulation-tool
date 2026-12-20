@@ -317,6 +317,9 @@ def cleanup_positions(world, plan):
 
 def cleanup_litematic(positions):
     """Clip each 64x64 block zone independently; reuse the cluster writer's 2-bit packing."""
+    from combined_litematic import _native_cleanup_litematic
+    if (native := _native_cleanup_litematic(positions)) is not None:
+        return native
     groups = defaultdict(list)
     for point in positions:
         groups[point[0] // 64, point[2] // 64].append(point)

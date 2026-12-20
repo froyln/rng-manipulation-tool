@@ -43,9 +43,8 @@ def prepare(values, candidate_id):
             if 'Shared detector export failed:' in reason and any(message in reason for message in PLACEMENT_ERRORS):
                 raise PlacementRejected(reason)
             raise RuntimeError(reason)
-        plan = (output / backend.PLAN_NAME).read_text(encoding='utf-8').replace(str(output / backend.BULLET_GRID_NAME), backend.BULLET_GRID_NAME)
         try:
-            data, plan = backend.combine((output / backend.BULLET_GRID_NAME).read_bytes(), plan)
+            data, plan = backend.prepared_files(output)
         except ValueError as error:
             if str(error).startswith(PLACEMENT_ERRORS):
                 raise PlacementRejected(str(error)) from error
@@ -67,6 +66,12 @@ class PlacementRejected(ValueError):
     pass
 
 
+def artifact_hashes(name, data, plan):
+    """Bind export to the bytes prepared for the selected candidate."""
+    return {name: hashlib.sha256(data).hexdigest(),
+            backend.PLAN_NAME: hashlib.sha256(plan.encode('utf-8')).hexdigest()}
+
+
 def save_artifact(data, plan, directory):
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=False)
@@ -77,6 +82,7 @@ def save_artifact(data, plan, directory):
         (directory / backend.PLAN_NAME).write_text(plan, encoding='utf-8')
         import populated_cleanup
         populated_cleanup.validate_plan(plan, data)
+        return artifact_hashes(name, data, plan)
     except BaseException:
         shutil.rmtree(directory)
         raise
@@ -193,8 +199,8 @@ def _run(values, batch, output, emit, selection, driver=None, *, finalize_select
             if candidate_id == selected and finalized:
                 serial += 1
                 directory = Path(output) / f'selected-{serial}'
-                save_artifact(data, plan, directory)
-                event('mobartifact', id=candidate_id, directory=str(directory), plan=plan)
+                hashes = save_artifact(data, plan, directory)
+                event('mobartifact', id=candidate_id, directory=str(directory), plan=plan, expected_sha256=hashes)
                 if artifact is not None:
                     shutil.rmtree(artifact)
                 artifact, prepared = directory, candidate_id

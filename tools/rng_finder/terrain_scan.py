@@ -21,6 +21,7 @@ DEPS = GRADLE_CACHE / 'modules-2/files-2.1'
 SCANNER = TOOL_DIR / 'TerrainScan.java'
 CLASS_DIR = TOOL_DIR / 'target' / 'terrain-scan'
 _SESSION = contextvars.ContextVar('terrain_session', default=None)
+_NATIVE = contextvars.ContextVar('native_terrain_session', default=None)
 
 
 class ScannerSession:
@@ -30,17 +31,19 @@ class ScannerSession:
         self.errors = None
         self.completed = queue.Queue()
 
-    def execute(self, classpath, arguments):
+    def execute(self, classpath, arguments, *, worker=None):
         if any('\t' in argument or '\n' in argument for argument in arguments):
             raise ValueError('Terrain scanner paths cannot contain tabs or newlines.')
         if self.process is None:
             self.errors = tempfile.TemporaryFile(mode='w+')
             self.process = subprocess.Popen(
-                ['java', '-cp', classpath, 'TerrainScan', '--session'],
+                [worker] if worker else ['java', '-cp', classpath, 'TerrainScan', '--session'],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors, text=True)
             def drain():
                 for line in self.process.stdout:
-                    if 'RNG_TERRAIN_DONE_' in line:
+                    if worker:
+                        self.completed.put(line)
+                    elif 'RNG_TERRAIN_DONE_' in line:
                         self.completed.put(line.rstrip().endswith('RNG_TERRAIN_DONE_OK'))
                 self.completed.put(False)
             self.reader = threading.Thread(target=drain, daemon=True)
@@ -48,15 +51,23 @@ class ScannerSession:
         try:
             self.process.stdin.write('\t'.join(arguments) + '\n')
             self.process.stdin.flush()
-            successful = self.completed.get(timeout=120)
+            successful = self.completed.get(timeout=250 if worker else 120)
         except (queue.Empty, BrokenPipeError):
             self.close()
+            if worker:
+                raise RuntimeError('Rust terrain worker stopped or exceeded 250 seconds.') from None
             raise RuntimeError('Terrain scanner session stopped or exceeded 120 seconds.') from None
         if not successful:
             self.errors.seek(0, 2)
             size = self.errors.tell()
             self.errors.seek(max(0, size - 1800))
             raise RuntimeError('Vanilla terrain scan failed: ' + self.errors.read())
+
+        if worker:
+            event = json.loads(successful)
+            if 'error' in event:
+                raise RuntimeError(event['error'])
+            return event
 
     def close(self):
         if self.process is not None:
@@ -83,9 +94,13 @@ class ScannerSession:
 def session():
     scanner = ScannerSession()
     token = _SESSION.set(scanner)
+    native = ScannerSession()
+    native_token = _NATIVE.set(native)
     try:
         yield scanner
     finally:
+        native.close()
+        _NATIVE.reset(native_token)
         scanner.close()
         _SESSION.reset(token)
 
@@ -121,6 +136,20 @@ def prepare_scanner():
 def scan(schematic, plan, max_clearance=0, *, generated_only=False):
     if not isinstance(max_clearance, int) or not 0 <= max_clearance <= 1_000_000:
         raise ValueError('Maximum terrain clearance must be 0–1000000 blocks.')
+    profile = None
+    if generated_only:
+        import generated_runtime
+        try:
+            profile = (generated_runtime.selected(slime=True) if re.search(r'^Target: slime$', plan, re.M)
+                       else generated_runtime.selected())
+        except (OSError, ValueError) as error:
+            raise RuntimeError('Generated terrain clearance unavailable: ' + str(error)) from error
+        # The standalone distribution runs the existing MCP scanner for base terrain.
+        # Invalid explicit bindings still fail above. No clearance check is skipped.
+    if not profile and os.environ.get("RNG_TERRAIN_WORKER"):
+        event = _native_request(schematic, action="scan", plan=plan,
+                                max_clearance=max_clearance, generated_only=generated_only)
+        return event["clear"], event["report"]
     root = read_nbt(schematic)
     corner = tuple(map(int, re.search(
         r'Combined schematic minimum corner: (-?\d+), (-?\d+), (-?\d+)', plan).groups()))
@@ -170,16 +199,6 @@ def scan(schematic, plan, max_clearance=0, *, generated_only=False):
         x, y, z = map(int, control.groups())
         point_set.update((x, yy, z) for yy in range(y + 1, 256))
     points = sorted(point_set)
-    profile = None
-    if generated_only:
-        import generated_runtime
-        try:
-            profile = (generated_runtime.selected(slime=True) if re.search(r'^Target: slime$', plan, re.M)
-                       else generated_runtime.selected())
-        except (OSError, ValueError) as error:
-            raise RuntimeError('Generated terrain clearance unavailable: ' + str(error)) from error
-        # The standalone distribution runs the existing MCP scanner for base terrain.
-        # Invalid explicit bindings still fail above. No clearance check is skipped.
     cp = None if profile else prepare_scanner()
     with tempfile.TemporaryDirectory(prefix='rng-terrain-') as temp:
         source, result = Path(temp) / 'points.bin', Path(temp) / 'result.bin'
@@ -298,7 +317,31 @@ def scan(schematic, plan, max_clearance=0, *, generated_only=False):
     return len(terrain_hits) <= max_clearance, '\n'.join(summary)
 
 
+def _native_request(schematic, **request):
+    worker = os.environ['RNG_TERRAIN_WORKER']
+    if not Path(worker).is_absolute():
+        raise ValueError('RNG_TERRAIN_WORKER must be an absolute executable path.')
+    current = _NATIVE.get()
+    scanner = current or ScannerSession()
+    with tempfile.TemporaryDirectory(prefix='rng-native-scan-') as temp:
+        source, destination = Path(temp) / 'input.schematic', Path(temp) / 'marked.schematic'
+        source.write_bytes(schematic)
+        request['source'] = str(source)
+        if request['action'] == 'mark':
+            request['destination'] = str(destination)
+        try:
+            event = scanner.execute(None, [json.dumps(request)], worker=worker)
+            if request['action'] == 'mark':
+                return destination.read_bytes()
+            return event
+        finally:
+            if current is None:
+                scanner.close()
+
+
 def mark_structures(schematic, report):
+    if os.environ.get('RNG_TERRAIN_WORKER'):
+        return _native_request(schematic, action='mark', report=report)
     root = read_nbt(schematic)
     structures = re.findall(r'^  ([^:]+): (-?\d+), (-?\d+), (-?\d+) to -?\d+, -?\d+, -?\d+$', report, re.M)
     if not structures:

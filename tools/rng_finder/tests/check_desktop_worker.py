@@ -19,6 +19,25 @@ class DesktopWorkerTests(unittest.TestCase):
             with self.subTest(task=task), self.assertRaisesRegex(ValueError, 'Unknown desktop action'):
                 worker.run(dict(action='nether', task=task, values={}))
 
+    def test_pinned_export_rejects_stale_files_and_missing_population_marker(self):
+        import mob_batch
+        with tempfile.TemporaryDirectory() as temp:
+            source, dest = Path(temp) / 'src', Path(temp) / 'dst'
+            source.mkdir()
+            dest.mkdir()
+            (source / backend.COMBINED_NAME).write_bytes(b'build')
+            (source / backend.PLAN_NAME).write_text('plan')
+            request = dict(action='export', source=source, destination=dest,
+                           expected_sha256=mob_batch.artifact_hashes(backend.COMBINED_NAME, b'build', 'plan'))
+            with self.assertRaisesRegex(ValueError, 'marker missing'):
+                worker.run(dict(request, require_populated=True))
+            (source / backend.PLAN_NAME).write_text('changed')
+            with self.assertRaisesRegex(ValueError, 'Candidate changed'):
+                worker.run(request)
+            self.assertEqual(list(dest.iterdir()), [])
+            (source / backend.PLAN_NAME).write_text('plan')
+            self.assertEqual(worker.run(request)['kind'], 'exported')
+
     def test_validation(self):
         values = dict(seed='hello', x='0', z='0', radius='25', view='10', difficulty='3',
                       successes='3/3', advances='999', exact=False, exclude_region=['-1', '2'])

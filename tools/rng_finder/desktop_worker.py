@@ -4,6 +4,7 @@
 Local trusted desktop protocol. Calculations remain in backend.py; no Tk imports.
 """
 import contextlib
+import hashlib
 import json
 import re
 import threading
@@ -106,9 +107,15 @@ def summary(plan):
                 index=int(index[1]) if index else 0, requirements=requirements)
 
 
-def export_files(source, destination, *, deadline=None):
+def export_files(source, destination, *, deadline=None, expected_sha256=None, require_populated=False):
     source, destination = Path(source), Path(destination)
     validator = None
+    if expected_sha256 is not None or require_populated:
+        if any((source / f'{kind}-snapshot.json').exists()
+               for kind in ('advanced', 'pass', 'quad', 'arithmetic')):
+            raise ValueError('Snapshot cannot replace an ordinary candidate.')
+        if not isinstance(expected_sha256, dict):
+            raise ValueError('Candidate hashes missing. Find the candidate again.')
     if (source / 'advanced-snapshot.json').is_file():
         import advanced_witch
         validator = advanced_witch.validate_snapshot
@@ -138,8 +145,13 @@ def export_files(source, destination, *, deadline=None):
         if len(names) != 1 or not (source / backend.PLAN_NAME).is_file():
             raise ValueError('Completed candidate files are missing. Find the candidate again.')
         names += [backend.PLAN_NAME]
+        if expected_sha256 is not None and set(expected_sha256) != set(names):
+            raise ValueError('Candidate changed. Find the candidate again.')
         import populated_cleanup
-        if populated_cleanup.MARKER in (source / backend.PLAN_NAME).read_text():
+        populated = populated_cleanup.MARKER in (source / backend.PLAN_NAME).read_text()
+        if require_populated and not populated:
+            raise ValueError('Populated cleanup marker missing. Find the candidate again.')
+        if populated:
             from populated_dynamic import Deadline
             deadline = deadline or Deadline()
             validator = lambda path: populated_cleanup.validate_artifact(path,deadline=deadline)
@@ -150,7 +162,10 @@ def export_files(source, destination, *, deadline=None):
             path = destination / name
             with path.open('xb') as output:
                 created.append(path)
-                output.write((source / name).read_bytes())
+                data = (source / name).read_bytes()
+                if expected_sha256 is not None and hashlib.sha256(data).hexdigest() != expected_sha256[name]:
+                    raise ValueError('Candidate changed. Find the candidate again.')
+                output.write(data)
         if validator:
             validator(source)
     except BaseException:
@@ -185,7 +200,9 @@ def run(request):
         world = SavedWorld(request['path'])
         return dict(kind='world', path=str(world.path), seed=str(world.seed))
     if action == 'export':
-        return dict(kind='exported', paths=export_files(request['source'], request['destination']))
+        return dict(kind='exported', paths=export_files(
+            request['source'], request['destination'], expected_sha256=request.get('expected_sha256'),
+            require_populated=request.get('require_populated', False)))
     if action in ('mob_batch', 'mob_prepare'):
         import mob_batch
         mode = request.get('mode', 'Mob')
@@ -199,9 +216,9 @@ def run(request):
         if action == 'mob_prepare':
             data, plan = (mob_batch.prepare(values, request['id']) if mode == 'Mob'
                           else candidate_batch.prepare(mode, values, request['id']))
-            mob_batch.save_artifact(data, plan, request['output'])
+            hashes = mob_batch.save_artifact(data, plan, request['output'])
             return dict(kind='mobartifact', batch=batch, fingerprint=request['fingerprint'],
-                        id=request['id'], directory=request['output'], plan=plan, **summary(plan))
+                        id=request['id'], directory=request['output'], plan=plan, expected_sha256=hashes, **summary(plan))
         emit('batchstarted', batch=batch, fingerprint=token)
         def batch_emit(kind, **fields):
             if kind == 'mobartifact':
@@ -229,7 +246,8 @@ def run(request):
     name = 'rng-combined.litematic' if native else backend.COMBINED_NAME
     (directory / name).write_bytes(data)
     (directory / backend.PLAN_NAME).write_text(plan, encoding='utf-8')
-    return dict(kind='result', plan=plan, **summary(plan))
+    from mob_batch import artifact_hashes
+    return dict(kind='result', plan=plan, expected_sha256=artifact_hashes(name, data, plan), **summary(plan))
 
 
 def main():

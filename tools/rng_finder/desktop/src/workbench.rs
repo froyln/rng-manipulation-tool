@@ -476,6 +476,7 @@ mod tests {
         assert_eq!(readiness(&d, true, false, false), Readiness::NeedsPreparation);
         assert!(!d.can_export());
         d.result = Some(Candidate {
+            expected_sha256: None,
             plan: String::new(), coordinates: vec![], requirements: vec![], region: vec![],
             index: 0, directory: PathBuf::new(),
         });

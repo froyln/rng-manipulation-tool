@@ -1,5 +1,6 @@
 """One compact native file: RNG build plus voxel-exact red-concrete replacement zones."""
 import os
+import json
 import hashlib
 import heapq
 from pathlib import Path
@@ -48,7 +49,46 @@ def legacy_palette(states):
     return {legacy: properties['state'] for legacy, properties in legacy_properties(states).items()}
 
 
+def _native_worker(*, uses_palette=True):
+    worker = os.environ.get('RNG_LITEMATIC_WORKER')
+    if worker and uses_palette:
+        import generated_runtime
+        if generated_runtime.selected():
+            return None
+    return worker
+
+
+def _native_request(worker, *, action=None, schematic=None, plan=None, replacements=()):
+    if not Path(worker).is_absolute():
+        raise ValueError('RNG_LITEMATIC_WORKER must be an absolute executable path.')
+    with tempfile.TemporaryDirectory(prefix='rng-native-build-') as temp:
+        source, output = Path(temp) / 'input.schematic', Path(temp) / 'output.litematic'
+        request = dict(output=str(output), replacements=sorted(replacements))
+        if schematic is not None:
+            source.write_bytes(schematic)
+            request['schematic'] = str(source)
+        if plan is not None:
+            request['plan'] = plan
+        if action is not None:
+            request['action'] = action
+        result = subprocess.run([worker], input=json.dumps(request) + '\n', text=True,
+                                capture_output=True, timeout=240)
+        if result.returncode:
+            raise ValueError(result.stderr.strip() or 'Native litematic conversion failed.')
+        return output.read_bytes(), json.loads(result.stdout)
+
+
+def _native_cleanup_litematic(positions):
+    if worker := _native_worker(uses_palette=False):
+        artifact, event = _native_request(worker, action='cleanup', replacements=positions)
+        return artifact, tuple(event['origin']), event['count'], event['volume'], event['largest']
+
+
 def combined_litematic(schematic, plan, replacements):
+    if worker := _native_worker():
+        artifact, event = _native_request(worker, schematic=schematic, plan=plan,
+                                          replacements=replacements)
+        return artifact, tuple(event['origin']), event['count'], event['volume']
     root = read_nbt(schematic)
     corner = tuple(map(int, re.search(r'Combined schematic minimum corner: (-?\d+), (-?\d+), (-?\d+)', plan).groups()))
     w,h,d = [root[k][1] for k in ('Width','Height','Length')]
@@ -137,6 +177,9 @@ def combined_litematic(schematic, plan, replacements):
 
 def mark_mob_clearance(schematic, plan):
     """Keep temporary excavation overlays separate from every final build block."""
+    if worker := _native_worker():
+        artifact, event = _native_request(worker, action='clearance', schematic=schematic, plan=plan)
+        return artifact, event['plan']
     from rng_cleanup import cleanup_litematic
     positions = {tuple(map(int, p)) for p in re.findall(
         r'^  clear block ID \d+ at \((-?\d+), (-?\d+), (-?\d+)\)$', plan, re.M)}
@@ -242,6 +285,10 @@ def seed_marker_regions(positions, origin, max_regions, volume_budget):
 def mark_seed_cleanup(artifact, plan, positions):
     """Add independently switchable predicted replacements without changing build regions."""
     if not positions:
+        return artifact
+    if worker := _native_worker():
+        artifact, _ = _native_request(worker, action='seed_cleanup', schematic=artifact,
+                                      plan=plan, replacements=positions)
         return artifact
     build = read_nbt(artifact, root_name=None)
     if 'Regions' not in build:

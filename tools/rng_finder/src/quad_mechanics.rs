@@ -8,17 +8,17 @@ pub(crate) fn mansion_reset_seed(seed: i64, region_x: i32, region_z: i32) -> i64
         .wrapping_add(10387319)
 }
 
-pub(crate) fn mansion_reset_counted(seed: i64, region_x: i32, region_z: i32) -> (JavaRandom,u64) {
-    let mut rng = JavaRandom::new(mansion_reset_seed(seed,region_x,region_z));
-    let mut draws=0;
+pub(crate) fn mansion_reset_counted(seed: i64, region_x: i32, region_z: i32) -> (JavaRandom, u64) {
+    let mut rng = JavaRandom::new(mansion_reset_seed(seed, region_x, region_z));
+    let mut draws = 0;
     for _ in 0..4 {
-        draws+=rng.next_int_counted(60,u64::MAX).unwrap().1;
+        draws += rng.next_int_counted(60, u64::MAX).unwrap().1;
     }
-    (rng,draws)
+    (rng, draws)
 }
 
 pub(crate) fn mansion_reset_rng(seed: i64, region_x: i32, region_z: i32) -> JavaRandom {
-    mansion_reset_counted(seed,region_x,region_z).0
+    mansion_reset_counted(seed, region_x, region_z).0
 }
 
 pub(crate) fn chunk_hash(x: i32, z: i32) -> u32 {

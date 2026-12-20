@@ -3,6 +3,7 @@ mod quad_mechanics;
 use quad_mechanics::{mansion_reset_rng, chunk_hash};
 
 use java_random::JavaRandom;
+use rng_finder::{Layout, Mode, OutputFiles};
 
 use std::io::{self, Write};
 use std::path::Path;
@@ -555,13 +556,20 @@ fn fortune_main(args: &[String], skip: usize, scan: bool) -> Result<(), Box<dyn 
     if grid.exists() || plan.exists() {
         return Err("Output files already exist; choose another directory".into());
     }
-    std::fs::write(
+    let mut files = begin_export()?;
+    files.create(
         &grid,
         include_bytes!("../reference/bullet-hopper-grid.schematic"),
     )?;
-    std::fs::write(&plan, format!("Minecraft Java 1.12.2 Fortune-drop candidate (experimental)\nWorld seed: {seed}\nOre: {ore}; Fortune: {level}; requested minimum: {target}\nSearch center: {x}, {z}; radius: {radius} regions\nServer view distance: {view}\nMansion region: {region_x}, {region_z}\nSuggested mining/player position: {}, {}, {} (check terrain)\nModeled drop quantity: {drops} items from one ore\nModeled advances after reset: {count} unbounded nextInt calls\n\nGrid schematic: {}\nPlacement minimum corner (local 0,0,0): {grid_x}, 64, {grid_z}\nOrientation: unchanged\nAutosave detector approximate bounds: {}, 67, {} to {}, 71, {}\n\nAssumes an Overworld mansion-region world RNG reset, four nextInt calls, exactly {count} additional unbounded nextInt calls, no other world RNG calls before quantity selection, a normal Fortune harvest, and drops enabled. Redstone ore activation can consume world RNG before the harvest; quartz ore must be brought to the Overworld. Hopper/piston advance mechanisms need separate verification. XP and consecutive ore breaks are not modeled. The original loading grid, its calibration, and this mining setup have not been validated as a complete build. Test in a disposable 1.12.2 world.\n", mining.0 as f64 + 0.5, mining.1, mining.2 as f64 + 0.5, grid.display(), grid_x+194, grid_z+9, grid_x+206, grid_z+17))?;
+    files.create(&plan, format!("Minecraft Java 1.12.2 Fortune-drop candidate (experimental)\nWorld seed: {seed}\nOre: {ore}; Fortune: {level}; requested minimum: {target}\nSearch center: {x}, {z}; radius: {radius} regions\nServer view distance: {view}\nMansion region: {region_x}, {region_z}\nSuggested mining/player position: {}, {}, {} (check terrain)\nModeled drop quantity: {drops} items from one ore\nModeled advances after reset: {count} unbounded nextInt calls\n\nGrid schematic: {}\nPlacement minimum corner (local 0,0,0): {grid_x}, 64, {grid_z}\nOrientation: unchanged\nAutosave detector approximate bounds: {}, 67, {} to {}, 71, {}\n\nAssumes an Overworld mansion-region world RNG reset, four nextInt calls, exactly {count} additional unbounded nextInt calls, no other world RNG calls before quantity selection, a normal Fortune harvest, and drops enabled. Redstone ore activation can consume world RNG before the harvest; quartz ore must be brought to the Overworld. Hopper/piston advance mechanisms need separate verification. XP and consecutive ore breaks are not modeled. The original loading grid, its calibration, and this mining setup have not been validated as a complete build. Test in a disposable 1.12.2 world.\n", mining.0 as f64 + 0.5, mining.1, mining.2 as f64 + 0.5, grid.display(), grid_x+194, grid_z+9, grid_x+206, grid_z+17))?;
     bullet_grid_plan(&plan, grid_x, 64, grid_z)?;
-    finish_detector_export(path)?;
+    finish_detector_export(path, Layout {
+        player: mining,
+        grid: (grid_x, 64, grid_z),
+        view,
+        mode: Mode::Fortune,
+    })?;
+    files.commit();
     println!("Saved {} and {}", grid.display(), plan.display());
     Ok(())
 }
@@ -706,16 +714,17 @@ fn portal_main(
     } else {
         include_bytes!("../reference/xcom-shared-detector-grid.schematic")
     };
-    std::fs::write(&grid, grid_bytes)?;
-    std::fs::write(&portal, portal_schematic(tick_model))?;
+    let mut files = begin_export()?;
+    files.create(&grid, grid_bytes)?;
+    files.create(&portal, portal_schematic(tick_model))?;
     if tick_model {
-        std::fs::write(&detector, include_bytes!("../reference/command-autosave-detector-1.12.schematic"))?;
+        files.create(&detector, include_bytes!("../reference/command-autosave-detector-1.12.schematic"))?;
     }
     let portal_x = pos.0 - 9;
     let portal_z = pos.2 - 9;
     let (portal_x1, portal_x2) = (portal_x + 1, portal_x + 16);
     let (portal_z1, portal_z2) = (portal_z + 1, portal_z + 16);
-    std::fs::write(&plan, format!("Minecraft Java 1.12.2 portal pigman RNG candidate (experimental)\nWorld seed: {seed}; difficulty: {difficulty}\nSearch center: {x}, {z}; radius: {radius} mansion regions; server view distance: {view}\nMansion region: {a}, {b}\nSuggested player position: {:.1}, {}, {:.1} (stand here; verify effective server view distance)\nMansion reset model: World.setRandomSeed(regionX, regionZ, 10387319), then four bounded nextInt(60) draws as in WoodlandMansion.canSpawnStructureAtCoords.\nModeled advances: {count} unbounded World.rand.nextInt() calls between those four bounded RNG draws and the target portal section\nConditional portal check: attempt {attempt} of 3, World.rand.nextInt(2000) = {roll} < difficulty {difficulty}\n\nPortal-array schematic: {}\nPlacement minimum corner (local 0,0,0): {portal_x}, 64, {portal_z}\nDimensions: 18 x 33 x 18; target portal section is one chunk wide and 16 blocks high\nPlatform: y=64; portal blocks: y=80..95; obsidian frame y=79,96\nPortal array: 16 adjacent valid 16 x 16 portal planes; interior blocks x={portal_x1}..{portal_x2}, y=80..95, z={portal_z1}..{portal_z2}. Each Z slice has a shared obsidian frame; ignite each slice separately. This avoids relying on sliced unsupported portal blocks. The MCP 1.12.2 BlockPortal.Size code accepts portal interiors up to 21 x 21.\n\nBUILD AND USE\n1. Use a disposable vanilla Java 1.12.2 world while validating. Place the standalone portal-array schematic at its reported minimum corner, or use the combined schematic's reported minimum corner. Place the original grid at its separate reported corner if using CLI component files. Air in schematic volumes overwrites existing blocks.\n2. Keep the 16 x 16 platform at the reported height and the entire 16 x 16 x 16 portal volume inside one ticking chunk section. Build/light one portal sheet at each Z coordinate; verify all 16 sheets remain intact after adjacent sheets are lit.\n3. Use the Overworld, the reported difficulty, doMobSpawning=true and randomTickSpeed=3. Keep the portal chunk ticking and use the reported player position and actual server view distance. The full portal volume means every updateLCG-selected position in this section is a portal block; updateLCG is not predicted by this tool.\n4. Treat the displayed roll as conditional on the mansion-region reseed being the last relevant World.rand reset, exactly {count} additional unbounded nextInt calls before the target portal section, and no unmodeled World.rand consumers. Confirm the chunk-generation order and intervening calls in your world. The grid's autosave timing and reset cycle are not validated by this tool.\n5. On a passing check, vanilla searches downward for a solid-top block. The bottom obsidian frame is the first such block, so the pigman spawns inside the portal immediately above that frame, not on the lower stone platform. Collection and portal transfer are not designed or verified. A successful earlier check consumes additional RNG for entity construction; this plan only reports the first success and makes no claim about later checks, mob movement, killing or item collection.\n\nGrid schematic: {}\nPlacement minimum corner (local 0,0,0): {gx}, 64, {gz}\nOrientation: unchanged\nAutosave detector approximate bounds: {}, 67, {} to {}, 71, {}\n\nInputs used: world creation seed, difficulty, search center and finite region radius, maximum modeled unbounded RNG advances, and server view distance. Output is a conditional candidate and build layout, not a guaranteed farm rate. A prepared first lever window has been reproduced in a disposable vanilla server; survival construction, modded-server compatibility and farm yield remain unverified. No commands or Carpet rules are required by the schematic.\n", (pos.0+16) as f64 + 0.5,pos.1,pos.2 as f64 + 0.5,portal.display(),grid.display(),gx+194,gz+9,gx+206,gz+17))?;
+    files.create(&plan, format!("Minecraft Java 1.12.2 portal pigman RNG candidate (experimental)\nWorld seed: {seed}; difficulty: {difficulty}\nSearch center: {x}, {z}; radius: {radius} mansion regions; server view distance: {view}\nMansion region: {a}, {b}\nSuggested player position: {:.1}, {}, {:.1} (stand here; verify effective server view distance)\nMansion reset model: World.setRandomSeed(regionX, regionZ, 10387319), then four bounded nextInt(60) draws as in WoodlandMansion.canSpawnStructureAtCoords.\nModeled advances: {count} unbounded World.rand.nextInt() calls between those four bounded RNG draws and the target portal section\nConditional portal check: attempt {attempt} of 3, World.rand.nextInt(2000) = {roll} < difficulty {difficulty}\n\nPortal-array schematic: {}\nPlacement minimum corner (local 0,0,0): {portal_x}, 64, {portal_z}\nDimensions: 18 x 33 x 18; target portal section is one chunk wide and 16 blocks high\nPlatform: y=64; portal blocks: y=80..95; obsidian frame y=79,96\nPortal array: 16 adjacent valid 16 x 16 portal planes; interior blocks x={portal_x1}..{portal_x2}, y=80..95, z={portal_z1}..{portal_z2}. Each Z slice has a shared obsidian frame; ignite each slice separately. This avoids relying on sliced unsupported portal blocks. The MCP 1.12.2 BlockPortal.Size code accepts portal interiors up to 21 x 21.\n\nBUILD AND USE\n1. Use a disposable vanilla Java 1.12.2 world while validating. Place the standalone portal-array schematic at its reported minimum corner, or use the combined schematic's reported minimum corner. Place the original grid at its separate reported corner if using CLI component files. Air in schematic volumes overwrites existing blocks.\n2. Keep the 16 x 16 platform at the reported height and the entire 16 x 16 x 16 portal volume inside one ticking chunk section. Build/light one portal sheet at each Z coordinate; verify all 16 sheets remain intact after adjacent sheets are lit.\n3. Use the Overworld, the reported difficulty, doMobSpawning=true and randomTickSpeed=3. Keep the portal chunk ticking and use the reported player position and actual server view distance. The full portal volume means every updateLCG-selected position in this section is a portal block; updateLCG is not predicted by this tool.\n4. Treat the displayed roll as conditional on the mansion-region reseed being the last relevant World.rand reset, exactly {count} additional unbounded nextInt calls before the target portal section, and no unmodeled World.rand consumers. Confirm the chunk-generation order and intervening calls in your world. The grid's autosave timing and reset cycle are not validated by this tool.\n5. On a passing check, vanilla searches downward for a solid-top block. The bottom obsidian frame is the first such block, so the pigman spawns inside the portal immediately above that frame, not on the lower stone platform. Collection and portal transfer are not designed or verified. A successful earlier check consumes additional RNG for entity construction; this plan only reports the first success and makes no claim about later checks, mob movement, killing or item collection.\n\nGrid schematic: {}\nPlacement minimum corner (local 0,0,0): {gx}, 64, {gz}\nOrientation: unchanged\nAutosave detector approximate bounds: {}, 67, {} to {}, 71, {}\n\nInputs used: world creation seed, difficulty, search center and finite region radius, maximum modeled unbounded RNG advances, and server view distance. Output is a conditional candidate and build layout, not a guaranteed farm rate. A prepared first lever window has been reproduced in a disposable vanilla server; survival construction, modded-server compatibility and farm yield remain unverified. No commands or Carpet rules are required by the schematic.\n", (pos.0+16) as f64 + 0.5,pos.1,pos.2 as f64 + 0.5,portal.display(),grid.display(),gx+194,gz+9,gx+206,gz+17))?;
     if tick_model {
         let mut text = std::fs::read_to_string(&plan)?;
         text = text.replace(&format!("Placement minimum corner (local 0,0,0): {portal_x}, 64, {portal_z}"), &format!("Placement minimum corner (local 0,0,0): {portal_x}, 60, {portal_z}"));
@@ -773,7 +782,13 @@ fn portal_main(
     if !tick_model {
         warn_control_boundary(&plan, a, b, view)?;
     }
-    finish_detector_export(path)?;
+    finish_detector_export(path, Layout {
+        player: (pos.0 + 16, pos.1, pos.2),
+        grid: (gx, 64, gz),
+        view,
+        mode: Mode::Gold { portal: (portal_x, if tick_model { 60 } else { 64 }, portal_z), scheduled: tick_model },
+    })?;
+    files.commit();
     println!("Saved {} and {}", grid.display(), plan.display());
     Ok(())
 }
@@ -1171,19 +1186,26 @@ fn golem_main(args: &[String], skip: usize, scan: bool) -> Result<(), Box<dyn st
     if grid.exists() || village.exists() || plan.exists() {
         return Err("Output files already exist; choose another directory".into());
     }
-    std::fs::write(
+    let mut files = begin_export()?;
+    files.create(
         &grid,
         include_bytes!("../reference/bullet-hopper-grid.schematic"),
     )?;
     let (village_bytes, material_counts) =
         village_schematic(offset).ok_or("Portal or villager housing conflicts with the village")?;
-    std::fs::write(&village, village_bytes)?;
+    files.create(&village, village_bytes)?;
     let village_path = village.display();
     let village_x = center.0 - 11;
     let village_z = center.2 - 14;
-    std::fs::write(&plan, format!("Minecraft Java 1.12.2 iron-golem candidate (experimental)\nWorld seed: {seed}\nSearch center: {x}, {z}; radius: {radius} regions\nServer view distance: {view}; modeled ticking chunks: {chunks}\nMansion region: {region_x}, {region_z}\nSuggested village center: {}, {}, {} (must be the actual registered center)\nPlayer position: {:.1}, {}, {:.1} (one non-spectator player; remain at this chunk position)\nModeled first spawn offset from village center: {}, {}, {}\nModeled first golem spawn block: {}, {}, {} (verify village radius and clearance)\nSuggested Nether portal search center: {}, {} (spawn X/Z scaled by 1/8 and truncated as in 1.12.2 Entity.changeDimension; build/verify a receiving portal nearby)\n\nVillage schematic: {village_path}\nVillage schematic minimum corner: {village_x}, 60, {village_z}\nVillage schematic dimensions: 23 x 13 x 29 blocks; orientation unchanged\nVillager design: 300 living adults, 100 single-occupant glass cells on each of three levels at center Y offsets -3, 0, +3. All cells are within the village count AABB and the modeled spawn/portal volume is reserved.\nRequired villager count: 300 counted villagers for capacity for 30 successful spawns between 30-tick golem-count refreshes (one success per tick target). `Village.tick` uses floor(villagers / 10): 30 villagers allow {}, 300 allow {}, 301-309 still allow {}, and 310 allow {}. Villagers are recounted every 20 ticks; keep all 300 alive and in the village AABB.\nVillage schematic material counts: stone={}, glass={}, wooden door blocks={} (24 doorways), obsidian={}, portal={}; villager entities=300.\nUse an importer that preserves schematic entities. WorldEdit 6.1 drops them; the desktop combined plan includes 300 `/summon` commands if needed, or bring 300 adults into the enclosed cells. Do not summon twice. The portal is a final-state blueprint: build/light the obsidian frame, then verify golems enter it and transfer to the receiving portal near the suggested Nether coordinates. Nether killing and collection are not included.\n\nGrid schematic: {}\nPlacement minimum corner (local 0,0,0): {grid_x}, 64, {grid_z}\nOrientation: unchanged\nAutosave detector approximate bounds: {}, 67, {} to {}, 71, {}\n\nBuild/conditions: vanilla Java 1.12.2; effective server view distance; Overworld; stable player position and no other players in that dimension; clear weather; doMobSpawning=false; randomTickSpeed=3 with the seed-cleanup blueprint applied; one village record in the Overworld VillageCollection; at least 21 valid registered wooden doors (24 are supplied); at least 300 live villagers inside the village AABB; and fewer cached golems than floor(villagers/10). Keep the 2x4x2 spawn volume clear of normal cubes, with a top-solid support below; the portal blocks are non-normal cubes. Verify door sky exposure, actual village center, terrain, and all 300 counts. Ensure no other village records are present; these tick even when distant. Keep all modeled chunks fully initialized.\nThe model follows the mansion-region reset, player-light draws, one nextInt(16) per modeled chunk, one village door-check draw, a passing nextInt(7000), then only the first spawn-position triple. Weather, other village ticks, chunk history, actual village state and failed spawn attempts can shift the stream. doMobSpawning=false suppresses natural spawning and portal random-tick spawn draws. randomTickSpeed remains 3: remove or replace RNG-consuming random-tick blocks throughout every modeled ticking chunk, at all heights, using the cleanup blueprint. Preserve the build and its reserved air; finish pending fluid/support updates before operating. Village.tick still performs iron golem checks. A missing or unapplied cleanup blueprint does not satisfy this model. A blocked first candidate can trigger up to nine more triples, which this candidate does not model. The terrain scan is base generation only. The reset/spawn mechanism has finite prepared-world validation, including randomTickSpeed=3 after seed cleanup. This does not certify arbitrary edited worlds, sustained output or Nether transfer. See docs/IRON_CLEANUP_RANDOM_TICKS.md. Test in a disposable 1.12.2 world.\n",center.0,center.1,center.2,player.0 as f64 + 0.5,player.1,player.2 as f64 + 0.5,offset.0,offset.1,offset.2,spawn.0,spawn.1,spawn.2,nether_target.0,nether_target.1,village_golem_limit(30),village_golem_limit(300),village_golem_limit(301),village_golem_limit(310),material_counts[0],material_counts[1],material_counts[2],material_counts[3],material_counts[4],grid.display(),grid_x+194,grid_z+9,grid_x+206,grid_z+17))?;
+    files.create(&plan, format!("Minecraft Java 1.12.2 iron-golem candidate (experimental)\nWorld seed: {seed}\nSearch center: {x}, {z}; radius: {radius} regions\nServer view distance: {view}; modeled ticking chunks: {chunks}\nMansion region: {region_x}, {region_z}\nSuggested village center: {}, {}, {} (must be the actual registered center)\nPlayer position: {:.1}, {}, {:.1} (one non-spectator player; remain at this chunk position)\nModeled first spawn offset from village center: {}, {}, {}\nModeled first golem spawn block: {}, {}, {} (verify village radius and clearance)\nSuggested Nether portal search center: {}, {} (spawn X/Z scaled by 1/8 and truncated as in 1.12.2 Entity.changeDimension; build/verify a receiving portal nearby)\n\nVillage schematic: {village_path}\nVillage schematic minimum corner: {village_x}, 60, {village_z}\nVillage schematic dimensions: 23 x 13 x 29 blocks; orientation unchanged\nVillager design: 300 living adults, 100 single-occupant glass cells on each of three levels at center Y offsets -3, 0, +3. All cells are within the village count AABB and the modeled spawn/portal volume is reserved.\nRequired villager count: 300 counted villagers for capacity for 30 successful spawns between 30-tick golem-count refreshes (one success per tick target). `Village.tick` uses floor(villagers / 10): 30 villagers allow {}, 300 allow {}, 301-309 still allow {}, and 310 allow {}. Villagers are recounted every 20 ticks; keep all 300 alive and in the village AABB.\nVillage schematic material counts: stone={}, glass={}, wooden door blocks={} (24 doorways), obsidian={}, portal={}; villager entities=300.\nUse an importer that preserves schematic entities. WorldEdit 6.1 drops them; the desktop combined plan includes 300 `/summon` commands if needed, or bring 300 adults into the enclosed cells. Do not summon twice. The portal is a final-state blueprint: build/light the obsidian frame, then verify golems enter it and transfer to the receiving portal near the suggested Nether coordinates. Nether killing and collection are not included.\n\nGrid schematic: {}\nPlacement minimum corner (local 0,0,0): {grid_x}, 64, {grid_z}\nOrientation: unchanged\nAutosave detector approximate bounds: {}, 67, {} to {}, 71, {}\n\nBuild/conditions: vanilla Java 1.12.2; effective server view distance; Overworld; stable player position and no other players in that dimension; clear weather; doMobSpawning=false; randomTickSpeed=3 with the seed-cleanup blueprint applied; one village record in the Overworld VillageCollection; at least 21 valid registered wooden doors (24 are supplied); at least 300 live villagers inside the village AABB; and fewer cached golems than floor(villagers/10). Keep the 2x4x2 spawn volume clear of normal cubes, with a top-solid support below; the portal blocks are non-normal cubes. Verify door sky exposure, actual village center, terrain, and all 300 counts. Ensure no other village records are present; these tick even when distant. Keep all modeled chunks fully initialized.\nThe model follows the mansion-region reset, player-light draws, one nextInt(16) per modeled chunk, one village door-check draw, a passing nextInt(7000), then only the first spawn-position triple. Weather, other village ticks, chunk history, actual village state and failed spawn attempts can shift the stream. doMobSpawning=false suppresses natural spawning and portal random-tick spawn draws. randomTickSpeed remains 3: remove or replace RNG-consuming random-tick blocks throughout every modeled ticking chunk, at all heights, using the cleanup blueprint. Preserve the build and its reserved air; finish pending fluid/support updates before operating. Village.tick still performs iron golem checks. A missing or unapplied cleanup blueprint does not satisfy this model. A blocked first candidate can trigger up to nine more triples, which this candidate does not model. The terrain scan is base generation only. The reset/spawn mechanism has finite prepared-world validation, including randomTickSpeed=3 after seed cleanup. This does not certify arbitrary edited worlds, sustained output or Nether transfer. See docs/IRON_CLEANUP_RANDOM_TICKS.md. Test in a disposable 1.12.2 world.\n",center.0,center.1,center.2,player.0 as f64 + 0.5,player.1,player.2 as f64 + 0.5,offset.0,offset.1,offset.2,spawn.0,spawn.1,spawn.2,nether_target.0,nether_target.1,village_golem_limit(30),village_golem_limit(300),village_golem_limit(301),village_golem_limit(310),material_counts[0],material_counts[1],material_counts[2],material_counts[3],material_counts[4],grid.display(),grid_x+194,grid_z+9,grid_x+206,grid_z+17))?;
     bullet_grid_plan(&plan, grid_x, 64, grid_z)?;
-    finish_detector_export(path)?;
+    finish_detector_export(path, Layout {
+        player,
+        grid: (grid_x, 64, grid_z),
+        view,
+        mode: Mode::Iron { village: (village_x, 60, village_z) },
+    })?;
+    files.commit();
     println!(
         "Saved {}, {} and {}",
         grid.display(),
@@ -1193,13 +1215,58 @@ fn golem_main(args: &[String], skip: usize, scan: bool) -> Result<(), Box<dyn st
     Ok(())
 }
 
-// Keep CLI and desktop detector wiring in the existing Python/NBT implementation.
-fn finish_detector_export(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let executable = std::env::current_exe()?;
-    let tool = executable.ancestors().find(|p| p.join("export_shared_detector.py").is_file())
-        .ok_or("Keep the finder binary inside its tool directory; shared detector export requires export_shared_detector.py")?;
+// Keep normal signal handling during prompts and search. Once files exist,
+// interrupt assembly at a rollback point instead of terminating mid-write.
+static CANCEL_EXPORT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn begin_export() -> io::Result<OutputFiles> {
+    #[cfg(target_os = "linux")]
+    {
+        extern "C" fn cancel(_: libc::c_int) {
+            CANCEL_EXPORT.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        // SAFETY: the handler only stores an atomic flag. This CLI performs
+        // one export per process and never installs handlers in library users.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = cancel as *const () as libc::sighandler_t;
+            libc::sigemptyset(&mut action.sa_mask);
+            for signal in [libc::SIGINT, libc::SIGTERM] {
+                if libc::sigaction(signal, &action, std::ptr::null_mut()) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+        }
+    }
+    Ok(OutputFiles::default())
+}
+
+fn export_checkpoint() -> io::Result<()> {
+    if CANCEL_EXPORT.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "Export cancelled."));
+    }
+    Ok(())
+}
+
+// The legacy assembler remains selectable for differential verification.
+fn finish_detector_export(path: &Path, layout: Layout) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(feature = "python-reference")]
+    if std::env::var_os("RNG_PYTHON_ASSEMBLY").is_some() {
+        return reference_detector_export(path);
+    }
+    rng_finder::finish_with_checkpoint(path, layout, std::env::var_os("RNG_DESKTOP_PLANS").is_some(), export_checkpoint)
+        .map_err(|error| format!("Shared detector export failed: {error}").into())
+}
+
+#[cfg(feature = "python-reference")]
+fn reference_detector_export(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    // A packaged calculator has no rollback script. Never search parent checkouts.
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("export_shared_detector.py");
+    if !script.is_file() {
+        return Err("Python assembly is unavailable in this installation. Unset RNG_PYTHON_ASSEMBLY.".into());
+    }
     let output = std::process::Command::new(if cfg!(windows) { "python" } else { "python3" })
-        .arg(tool.join("export_shared_detector.py")).arg(path).output()?;
+        .arg(script).arg(path).output()?;
     if !output.status.success() {
         return Err(format!("Shared detector export failed: {}", String::from_utf8_lossy(&output.stderr)).into());
     }
@@ -1207,6 +1274,20 @@ fn finish_detector_export(path: &Path) -> Result<(), Box<dyn std::error::Error>>
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(not(feature = "python-reference"))]
+    if std::env::var_os("RNG_PYTHON_ASSEMBLY").is_some() {
+        return Err("Unset RNG_PYTHON_ASSEMBLY. This build excludes the Python reference assembler.".into());
+    }
+    // Accept non-UTF-8 save paths without changing text parsing for search arguments.
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("--world-seed")) {
+        let Some(path) = args.next().filter(|path| !path.is_empty() && args.next().is_none()) else {
+            return Err("Usage: rng-finder --world-seed SAVE_DIRECTORY".into());
+        };
+        let (_, seed) = rng_world::inspect(Path::new(&path))?;
+        writeln!(io::stdout().lock(), "{seed}")?;
+        return Ok(());
+    }
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
     if arguments.first().is_some_and(|a| a=="--mob-scan") { return mob_scan(&arguments); }
     let scan = if let Some(i)=arguments.iter().position(|a|a=="--candidate-scan") {arguments.remove(i);true} else {false};
@@ -1390,7 +1471,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if grid.exists() || plan.exists() {
         return Err("Output files already exist; choose another directory".into());
     }
-    std::fs::write(
+    let mut files = begin_export()?;
+    files.create(
         &grid,
         include_bytes!("../reference/bullet-hopper-grid.schematic"),
     )?;
@@ -1401,7 +1483,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(|(i, (x, y, z))| format!("{}. {}, {}, {}", i + 1, x, y, z))
         .collect::<Vec<_>>()
         .join("\n");
-    std::fs::write(&plan, format!(
+    files.create(&plan, format!(
         "Minecraft Java 1.12.2 world-RNG candidate (experimental)\nWorld seed: {seed}\nTarget: {}\nMansion region: {}, {}\nSearch center: {}, {}; radius: {} regions\nServer view distance: {view} chunks\nPlayer range: {min_players}..{max_players} (all non-spectators at the exact player position; no other players in this dimension)\nModeled hostile spawning threshold: {} at {min_players} player(s), {} at {max_players} player(s), assuming a complete sent-chunk square and no world-border restrictions. This is a spawning threshold, not a guaranteed maximum mob count.\nAssumed Y bound: {bound}\nPlayer position: {}, {}, {}\nFirst eligible chunk: {}, {}\nInitial random block: {}, {}, {}\nModeled spawn-attempt positions (not terrain-checked; floor blocks would be at y-1):\n{}\n\nKill-zone planning: the modeled players share this one set of spawn attempts; no separate zones or kill mechanism are designed. Actual mob counts, spawn-proofing, kill capacity and rates are not calculated.\n\nGrid schematic: {}\nPlacement minimum corner (local 0,0,0): {}, {grid_y}, {}\nOrientation: unchanged\nAutosave detector approximate bounds: {}, {}, {} to {}, {}, {}\n\nThe plan assumes a complete sent-chunk square, a freshly sized Java 8 HashSet, normal-biome hostile spawn weights, and no intervening world-RNG calls. The blue control platform and detector chunk are within the modeled player view square; farther grid rows are outside. Actual chunk height, biome, world spawn distance, mob cap, previous player/chunk history, terrain, and reset timing can change the result. The 900-game-tick grid cycle, calibration, survival feasibility, and predicted mob result have not been validated as a complete build. Test in a disposable world.\n",
         mob.name(), c.region_x, c.region_z, x, z, radius, hostile_threshold(view, min_players), hostile_threshold(view, max_players),
         c.player.0 as f64 + 0.5, c.player.1, c.player.2 as f64 + 0.5, c.first_chunk.0, c.first_chunk.1,
@@ -1425,7 +1507,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     anchored_mob_grid_plan(&plan, grid_x, grid_y, grid_z)?;
-    finish_detector_export(path)?;
+    finish_detector_export(path, Layout {
+        player: c.player,
+        grid: (grid_x, grid_y, grid_z),
+        view,
+        mode: Mode::Mob { initial: c.initial, attempts: c.attempts, bound, species: mob.name() },
+    })?;
+    files.commit();
     println!("Saved {} and {}. The connected schematic preserves the loading grid; its calibration and the predicted gameplay result remain experimental.", grid.display(), plan.display());
     Ok(())
 }

@@ -7,6 +7,9 @@ check_rng_cleanup.py.
 """
 import contextlib
 import io
+import json
+import os
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -42,4 +45,15 @@ with tempfile.TemporaryDirectory(prefix='rng-frontend-parity-') as temp, \
         assert backend.read_nbt(artifacts[0].read_bytes(), root_name=None) == backend.read_nbt(expected, root_name=None)
         assert (output / backend.PLAN_NAME).read_text() == plan == result['plan']
         assert result['region'] and result['coordinates']
+        if executable := os.environ.get('RNG_EXPORT_WORKER'):
+            destination = output / 'export'
+            destination.mkdir()
+            request = dict(action='export', source=str(output), destination=str(destination),
+                           expected_sha256=result['expected_sha256'])
+            process = subprocess.run([executable], input=json.dumps(request) + '\n',
+                                     text=True, capture_output=True, timeout=30)
+            event = json.loads(process.stdout)
+            assert process.returncode == 0 and event['kind'] == 'exported', event
+            assert {p.name: p.read_bytes() for p in destination.iterdir()} == {
+                artifacts[0].name: artifacts[0].read_bytes(), backend.PLAN_NAME: plan.encode()}
         print(mode, 'exact' if values['exact'] else 'default', 'complete decoded NBT and plan equal')
