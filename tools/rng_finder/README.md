@@ -7,25 +7,47 @@ See the repository [README](../../README.md) for build, runtime setup, use and t
 Run the [repository build steps](../../README.md#build-and-launch) first.
 Use the repository root unless a section specifies another working directory.
 
-### Reference builds for differential testing
+### Historical checks and reference preparation
 
-Default CLI and desktop builds exclude Python dispatch. Setting a Python
-override on a default build stops the affected request. The standalone
-archive omits the reference scripts.
-
-In a development checkout, enable the reference routes explicitly. These
-commands replace the local release binaries. Rebuild without the feature
-to return to standalone binaries.
+The CLI and desktop use Rust workers and Java runtime helpers. Python
+comparisons and reference preparation scripts are available through a
+full Git checkout with Python 3.11 or later. The runner extracts revision
+`9ee6883` into a temporary tree and runs the command from its
+`tools/rng_finder` directory. It removes the tree when the command finishes.
 
 ```sh
-cargo build --release --locked --features python-reference --manifest-path tools/rng_finder/Cargo.toml
-cargo build --release --locked --features python-reference --manifest-path tools/rng_finder/desktop/Cargo.toml
+tools/rng_finder/tests/legacy.sh python3 -B tests/check_rust_assembly.py
 ```
 
-The `RNG_PYTHON_*` switches below apply only to these reference builds.
-Enabling the feature alone keeps ordinary requests on Rust. Registered runtime
-profiles still require their original validators. Do not use the standalone
-build as a replacement for a registered installation.
+Commands in the temporary tree see the pinned Rust and Python sources.
+Build the binaries a historical script needs in the same invocation,
+or pass absolute paths to current binaries where the harness supports
+an override. Use absolute paths for input files and directories outside
+the temporary tree. For Bubblewrap checks that replace `/tmp`, set
+`TMPDIR` to a writable absolute path outside `/tmp`.
+
+```sh
+tools/rng_finder/tests/legacy.sh bash -ec '
+  cargo build --release --locked
+  python3 -B tests/check_cli_cancel.py
+'
+```
+
+The reference assets are already prepared for ordinary use. For example,
+to reproduce the historical tile-grid preparation and retain its output,
+set `OUTPUT_DIR` to an existing directory outside the temporary tree.
+
+```sh
+tools/rng_finder/tests/legacy.sh bash -ec '
+  python3 -B reference/prepare_tile_grid.py
+  cp -- reference/command-tile-tick-grid-1.12.schematic \
+    reference/command-autosave-detector-1.12.schematic "$1/"
+' bash "$OUTPUT_DIR"
+```
+
+Use the same runner for `reference/prepare_shared_detector.py` and
+`reference/prepare_bullet_grid.py`. The latter needs the local MCP runtime
+and the private source Litematic. [Source attribution](../../THIRD_PARTY.md).
 
 ### Runtime checks
 
@@ -147,8 +169,10 @@ Keep the executable and registered tool outside `/tmp` for this wrapper.
 ```sh
 tools/rng_finder/with-generated-runtime.sh "$PACKAGE_ROOT" "$REGISTERED_TOOL" \
   inventory Gold "$PLAN" "$SCHEMATIC"
-python3 -B tools/rng_finder/tests/check_registered_generated.py "$REGISTERED_TOOL" \
-  --package-root "$PACKAGE_ROOT"
+TMPDIR="$PWD" tools/rng_finder/tests/legacy.sh bash -ec '
+  cargo build --locked --release --manifest-path batch/Cargo.toml --bin registered-generated
+  python3 -B tests/check_registered_generated.py "$1" --package-root "$2"
+' bash "$REGISTERED_TOOL" "$PACKAGE_ROOT"
 ```
 
 The independent comparison uses standalone MCP as its oracle. It checks
@@ -167,8 +191,10 @@ of the same paths, so run their checks in separate namespaces.
 ```sh
 tools/rng_finder/with-generated-runtime.sh "$LEGACY_ROOT" "$REGISTERED_TOOL" \
   slime 0 "$SLIME_PLAN" "$SCHEMATIC"
-python3 -B tools/rng_finder/tests/check_registered_generated.py "$REGISTERED_TOOL" \
-  --legacy-root "$LEGACY_ROOT"
+TMPDIR="$PWD" tools/rng_finder/tests/legacy.sh bash -ec '
+  cargo build --locked --release --manifest-path batch/Cargo.toml --bin registered-generated
+  python3 -B tests/check_registered_generated.py "$1" --legacy-root "$2"
+' bash "$REGISTERED_TOOL" "$LEGACY_ROOT"
 ```
 
 The Slime comparison checks the complete report for an accepted spawn list
@@ -225,13 +251,20 @@ A failed registered request stops without retry. Other modes keep their
 standalone routes. Keep temporary and result directories outside the
 registered tree. Omit the flag for ordinary standalone operation.
 
-Run these checks from the repository root after building the local engines.
-The tests use disposable registrations. The window test requires Xvfb.
+Run these checks from the repository root after building the local engines
+and the debug desktop with `registered-witch`. The Python harness builds
+pinned comparison workers and uses disposable registrations. The window
+test requires Xvfb.
 
 ```sh
 export RNG_TEST_REGISTERED_DESKTOP="$PWD/tools/rng_finder/desktop/target/debug/rng-finder-desktop"
-python3 tools/rng_finder/tests/check_registered_quad.py
-python3 tools/rng_finder/tests/check_registered_pass.py
+tools/rng_finder/tests/legacy.sh bash -ec '
+  cargo run --locked --manifest-path witch/Cargo.toml --bin build-engines
+  cargo build --locked --manifest-path batch/Cargo.toml --features rng-witch \
+    --bin registered-quad --bin registered-pass
+  python3 -B tests/check_registered_quad.py
+  python3 -B tests/check_registered_pass.py
+'
 RNG_TEST_DESKTOP="$RNG_TEST_REGISTERED_DESKTOP" RNG_TEST_REGISTERED_WINDOW=1 tools/rng_finder/tests/check_native_window.sh
 ```
 
@@ -262,17 +295,23 @@ registration gates.
 Use the separate reference fixtures for numerical parity.
 
 ```sh
-python3 -B tools/rng_finder/tests/check_registered_live.py \
+tools/rng_finder/tests/legacy.sh python3 -B tests/check_registered_live.py \
+  --desktop "$PWD/tools/rng_finder/desktop/target/debug/rng-finder-desktop" \
   "$REGISTERED_TOOL" "$ARITHMETIC_SHA256" "$SCHEDULE_SHA256" "$PASS_SHA256" "$ADVANCED_SHA256"
 ```
 
 Append `--metrics` to time two fresh runs of each registered calculation
 and export. For a smaller Linux protocol comparison, build the release
-desktop and run `python3 -B tools/rng_finder/tests/check_registered_baseline.py`
-from the source repository. This comparison requires the historical Git
-object named in `tests/fixtures/registered_v1/worker.json`. It extracts
-seven Python modules into a temporary directory and uses synthetic inputs.
-It needs no installed profile or saved game.
+desktop with `registered-witch` and run this from the repository root.
+
+```sh
+GIT_DIR="$(git rev-parse --absolute-git-dir)" \
+  RNG_TEST_DESKTOP="$PWD/tools/rng_finder/desktop/target/release/rng-finder-desktop" \
+  tools/rng_finder/tests/legacy.sh python3 -B tests/check_registered_baseline.py
+```
+
+The comparison extracts seven Python modules from a historical Git object
+and uses synthetic inputs.
 
 ### Locate pinned JDK 8 installations
 
@@ -372,11 +411,9 @@ worker. Rust checks the registration and listed files before and after
 calculation or export. It computes schedules without launching the inspected
 engine. A mismatch stops the request. Schedules describe input states only.
 
-For the independent comparison, build the standalone `quad_schedule`
-example and run `python3 tools/rng_finder/tests/check_registered_quad.py`.
-The test uses a disposable registration and checks the Python events,
-file bytes, cancellation, retry, registration changes and export rollback.
-It leaves the installed registration and desktop routes unchanged.
+The historical Quad comparison checks Python events, file bytes,
+cancellation, retry, registration changes and export rollback with a
+disposable registration. [Registered Witch desktop checks](#opt-in-registered-witch-desktop).
 
 ### Registered scene and perimeter worker
 
@@ -429,13 +466,12 @@ limit is 16 MiB for Advanced results and 128 MiB for other results.
 Text plans have a 128 MiB limit. Export checks file consistency and does
 not recalculate candidate scores or run the inspected checkout's engines.
 
-Run `python3 tools/rng_finder/tests/check_registered_pass.py` after building
-the standalone debug examples `quad_pass`, `quad_schedule` and `advanced_pass`.
-The test compares calculation events, snapshots and exports with public
-Python fixtures in a temporary checkout. The search fixture supplies the
+The historical Pass comparison checks calculation events, snapshots and
+exports with public Python fixtures in a temporary checkout.
+[Registered Witch desktop checks](#opt-in-registered-witch-desktop). The search fixture supplies the
 registered evidence text and synthetic metadata with the registered scope.
 Advanced comparisons omit platform, CPU, elapsed time and peak memory from
-the equality check. The desktop remains on its existing routes.
+the equality check.
 
 ### Rebuild historical Rust cursors
 
@@ -529,40 +565,43 @@ disposable extraction must block local setup without replacing engine records.
   and saved-world searches. It requires Linux child tracing, Python for the
   harness and a configured Minecraft runtime.
 
-Replay the versioned public event fixtures with both workers after building.
+With the release CLI and desktop built in the current checkout, the archived
+harness can trace their child processes on Linux. Run from the repository
+root. The full trace requires MCP and the local Witch engines.
 
 ```sh
-python3 tools/rng_finder/tests/check_worker_baseline.py
-RNG_TEST_DESKTOP="$PWD/tools/rng_finder/desktop/target/release/rng-finder-desktop" \
-  python3 tools/rng_finder/tests/check_witch_baseline.py
+RNG_TEST_TOOL="$PWD/tools/rng_finder" \
+  tools/rng_finder/tests/legacy.sh python3 -B tests/check_native_processes.py
 ```
 
-The Witch fixture verifies the local registration digest before replacing
-that checkout-specific value for the event comparison.
+Append `--cli-only` to trace the five CLI cases without MCP. The CLI
+receives an empty PATH. The harness checks world reads, searches, Witch
+calculations, exports, cancellation and retry. For direct Fortune search
+and batch enumeration it holds the calculator at startup and signals only
+the worker. Both cases must reap the calculator within two seconds,
+publish no result and leave the private temporary directory empty. The
+Rust `worker_pipe` tests cover cancellation during a partial line and a
+blocked write.
 
-Run `python3 tools/rng_finder/tests/check_preflight.py` with MCP installed
-to test readiness and failure handling. On Linux with child tracing allowed,
-`python3 tools/rng_finder/tests/check_native_processes.py` checks executed
-programs and descendant cleanup during world reads, searches, Witch calculations,
-exports, cancellation and retry. For direct Fortune search and batch
-enumeration it holds the calculator at startup and signals only the worker.
-Both cases must reap the calculator within two seconds, publish no result
-and leave the private temporary directory empty. The standalone Rust
-`worker_pipe` tests also cover cancellation during a partial line and
-a blocked write. Python runs the process tracing harness only.
+The versioned public event comparisons use the pinned CLI and desktop.
 
-To trace the five CLI cases without a configured Minecraft runtime, run
-`python3 tools/rng_finder/tests/check_native_processes.py --cli-only`.
-The CLI receives an empty PATH. The test fails on any child launch or
-unexpected output file.
+```sh
+tools/rng_finder/tests/legacy.sh bash -ec '
+  cargo build --release --locked
+  cargo run --locked --manifest-path witch/Cargo.toml --bin build-engines
+  cargo build --release --locked --manifest-path desktop/Cargo.toml
+  python3 -B tests/check_worker_baseline.py
+  RNG_TEST_DESKTOP="$PWD/desktop/target/release/rng-finder-desktop" \
+    python3 -B tests/check_witch_baseline.py
+'
+```
 
-After the release build, run
-`python3 tools/rng_finder/tests/check_native_desktop.py` with MCP configured.
-The test harness prepares disposable Iron and Gold saves. Each desktop
-process can find only Java and javac on PATH. The test checks a direct
-Fortune search and the exported hashes for all four ordinary modes. It
-compares generated inventory before and after adding a save, checks the
-saved census separately and verifies that both saves remain unchanged.
+The standalone package check also runs the desktop harness against the
+extracted build. The harness prepares disposable Iron and Gold saves.
+Each desktop process can find only Java and javac on PATH. The harness
+checks a direct Fortune search, exported hashes for all four ordinary
+modes, generated inventory before and after selecting a save and the saved
+census. It verifies that both saves retain their original contents.
 
 The batch and Witch workers check for cancellation every 50 ms while
 waiting for Java helpers and their compiler. On Linux the desktop test
@@ -580,8 +619,13 @@ one signed decimal seed. It performs no terrain scan or cleanup.
 On Linux, Ctrl+C or SIGTERM during native export requests cancellation at the
 next assembly checkpoint. Before the final rename, cancellation rolls back
 files created by the current run and preserves unrelated files. SIGKILL
-bypasses cleanup. Run `python3 tools/rng_finder/tests/check_cli_cancel.py`
-from the repository root to verify both signals and retry in place.
+bypasses cleanup. Verify both signals and retry in place against the
+current release CLI from the repository root.
+
+```sh
+RNG_TEST_TOOL="$PWD/tools/rng_finder" \
+  tools/rng_finder/tests/legacy.sh python3 -B tests/check_cli_cancel.py
+```
 
 Mob, Fortune, Iron, scheduled Gold and exact Gold use the shared Rust assembler.
 The CLI keeps its original component, combined schematic and plan filenames.
@@ -589,13 +633,12 @@ The desktop requests additional placement plans for every supported height.
 Moving all components by the same Y offset leaves local block coordinates,
 inventories and entities unchanged. The desktop reuses the combined schematic.
 
-In a reference build, set `RNG_PYTHON_ASSEMBLY=1` before launch to select the old assembler and
-desktop recombination. Unset it to resume Rust assembly. The differential test
-runs the Rust CLI with an empty executable search path, compares every decoded
-tag and both plans, then checks a late file collision and retry.
+The historical differential test builds both pinned comparators and runs
+the pinned Rust CLI with an empty executable search path. It compares
+every decoded tag and both plans, then checks a late file collision and retry.
 
 ```sh
-python3 tools/rng_finder/tests/check_rust_assembly.py
+tools/rng_finder/tests/legacy.sh python3 -B tests/check_rust_assembly.py
 ```
 
 Two consecutive local release runs per case gave the following measurements.
@@ -623,11 +666,6 @@ Gold inspect saved Anvil chunks read-only, including tick flags, connected
 lava and protected build geometry. Missing chunks or invalid saves stop the
 affected calculation. A saved census cannot establish future RNG behavior.
 
-In a reference build, set `RNG_PYTHON_BATCH=1` for the original search and preparation worker or
-`RNG_PYTHON_WORLD=1` for the original save picker. Dynamic and generated-runtime
-registrations still require their original validators.
-Failed Rust requests report the error directly. Restart after changing flags.
-
 With only a sealed static population reference installed, direct searches
 and selected batch rows use Rust for seed-only Iron and scheduled Gold.
 The worker pins the profile at startup and checks it again before publishing.
@@ -636,44 +674,37 @@ warning. A damaged registration stops preparation. Saved-world and exact
 Gold requests do not use static population. Preflight verifies the sealed
 receipt when a static locator is present.
 
-For direct and batch parity, use the same local MCP runtime for both workers.
-The tests compare progress, placement plans and decoded schematic contents.
-The direct search test also covers skipping the first candidate.
+For historical direct and batch parity, use the same local MCP runtime
+for both pinned workers. The tests compare progress, placement plans and
+decoded schematic contents. The direct search test also covers skipping
+the first candidate.
 
 ```sh
-cargo build --locked --release --manifest-path tools/rng_finder/batch/Cargo.toml
-python3 tools/rng_finder/tests/check_rust_search.py
-python3 tools/rng_finder/tests/check_rust_batch.py
-python3 tools/rng_finder/tests/check_rust_inventory.py
-```
-
-By default both desktop workers consume files from the same Rust CLI.
-To compare against the original Python assembly path as well, build a
-second CLI in a separate target directory. The test launcher sets the
-rollback flag only in the Python reference process. The production worker
-continues using the release build from its normal location.
-
-```sh
-(
-  cd tools/rng_finder
-  cargo build --release --locked --bin rng-finder --features python-reference \
-    --target-dir target/reference-cli
-  export RNG_TEST_REFERENCE_CLI="$PWD/target/reference-cli/release/rng-finder"
-  export RNG_TEST_DESKTOP="$PWD/desktop/target/release/rng-finder-desktop"
+tools/rng_finder/tests/legacy.sh bash -ec '
+  cargo build --locked --release
+  cargo build --locked --release --manifest-path batch/Cargo.toml
   python3 -B tests/check_rust_search.py
   python3 -B tests/check_rust_batch.py
-)
+  python3 -B tests/check_rust_inventory.py
+'
 ```
 
 ### Worker measurements
 
-Run these Linux tests after building the release desktop. The direct search
-suite needs MCP. Each successful measurement also checks output parity.
+The archived Linux harness can repeat the original comparisons after
+building the pinned release desktop and engine registrations. The direct
+search suite needs MCP. Each successful measurement also checks output
+parity.
 
 ```sh
-python3 tools/rng_finder/tests/measure_workers.py --repeats 2
-RNG_TEST_DESKTOP="$PWD/tools/rng_finder/desktop/target/release/rng-finder-desktop" \
-  RNG_SEARCH_METRICS=1 python3 tools/rng_finder/tests/check_rust_search.py
+tools/rng_finder/tests/legacy.sh bash -ec '
+  cargo build --release --locked
+  cargo run --locked --manifest-path witch/Cargo.toml --bin build-engines
+  cargo build --release --locked --manifest-path desktop/Cargo.toml
+  python3 -B tests/measure_workers.py --repeats 2
+  RNG_TEST_DESKTOP="$PWD/desktop/target/release/rng-finder-desktop" \
+    RNG_SEARCH_METRICS=1 python3 -B tests/check_rust_search.py
+'
 ```
 
 The worker benchmark covers saved-world inspection, export, arithmetic,
@@ -706,49 +737,43 @@ and snapshot rewritten together.
 The worker uses nonblocking pipes to exchange scene requests and replies
 with Quad and Advanced pass engines. It checks cancellation and the active
 comparison deadline while waiting for either pipe or for the engine to exit.
-On Linux, `check_native_processes.py` holds each engine at startup, signals
-only the worker and checks that the worker reaps the engine within two
-seconds. It then retries the same request and verifies the exported result.
+The [standalone process trace](#standalone-verification) holds each engine
+at startup, signals only the worker and checks that the worker reaps the
+engine within two seconds. It retries the same request and verifies the
+exported result.
+
+The Rust builder records the calculator binaries and checks the source
+files, manifests and lockfiles of the finder, Witch, Java runtime and
+world crates before and after compilation. Advanced results report worker
+CPU usage in `conditions.rust_cpu_seconds`. Host, timing and memory
+measurements vary across runs. The historical differential test compares
+trajectories and scores separately from these measurements.
 
 ```sh
-cargo run --locked --manifest-path tools/rng_finder/witch/Cargo.toml --bin build-engines
-cargo build --locked --manifest-path tools/rng_finder/desktop/Cargo.toml
-python3 tools/rng_finder/tests/check_rust_witch.py
+tools/rng_finder/tests/legacy.sh bash -ec '
+  cargo run --locked --manifest-path witch/Cargo.toml --bin build-engines
+  cargo build --locked --manifest-path desktop/Cargo.toml
+  python3 -B tests/check_rust_witch.py
+'
 ```
-
-The Rust builder records the calculator binaries and checks the source files,
-manifests and lockfiles of the finder, Witch, Java runtime and world crates
-before and after compilation. It also records Python reference sources when
-present. The standalone archive contains no Python files. The old
-`build_engines.py` command delegates to the same Rust builder.
-In a reference build, set `RNG_PYTHON_WITCH=1` to select the reference worker. Advanced results
-report worker CPU usage in `conditions.rust_cpu_seconds`. Host, timing and
-memory measurements vary across runs. The differential test compares the
-underlying trajectories and scores separately from these measurements.
 
 ### Terrain and native palettes
 
-The desktop links both Rust helpers directly. The optional executable
-bridges below let the Python reference worker use the same Rust helpers. They compile the Java sources into separate cached directories
-under `target/java-helpers`. Set absolute paths to trusted executables before
-starting the desktop. Select either helper independently. No failed native
-request is retried through Python.
+The desktop links the Rust terrain and palette helpers. They compile the
+Java sources into separate cached directories under `target/java-helpers`.
+Registered generated-runtime profiles use their dedicated validators.
+
+To compare the pinned helpers with the historical Python implementations,
+configure MCP and run the following from the repository root.
 
 ```sh
-cargo build --release --locked --manifest-path tools/rng_finder/terrain/Cargo.toml
-cargo build --release --locked --manifest-path tools/rng_finder/litematic/Cargo.toml
-python3 tools/rng_finder/tests/check_rust_terrain.py
-python3 tools/rng_finder/tests/check_rust_litematic.py
-export RNG_TERRAIN_WORKER="$PWD/tools/rng_finder/terrain/target/release/rng-terrain"
-export RNG_LITEMATIC_WORKER="$PWD/tools/rng_finder/litematic/target/release/rng-litematic"
-python3 tools/rng_finder/tests/check_terrain_scan.py
-python3 tools/rng_finder/tests/check_combined_litematic.py
-cargo run --release --locked --manifest-path tools/rng_finder/desktop/Cargo.toml
+tools/rng_finder/tests/legacy.sh bash -ec '
+  cargo build --release --locked --manifest-path terrain/Cargo.toml
+  cargo build --release --locked --manifest-path litematic/Cargo.toml
+  python3 -B tests/check_rust_terrain.py
+  python3 -B tests/check_rust_litematic.py
+'
 ```
-
-Unset the two variables to restore the reference worker’s original helpers.
-Registered generated-runtime profiles retain their own validation paths.
-Neither helper verifies populated terrain or changes a saved world.
 
 ### Live finite population on Linux
 
@@ -770,7 +795,11 @@ cargo build --release --locked --manifest-path tools/rng_finder/batch/Cargo.toml
   --bin registered-population --bin validate-populated
 tools/rng_finder/with-generated-runtime.sh "$PACKAGE_ROOT" "$REGISTERED_TOOL" \
   population Iron "$PLAN" "$SCHEMATIC" "$EVIDENCE_DIR" "$OUTPUT_PARENT/result"
-python3 -B tools/rng_finder/tests/check_registered_population.py "$REGISTERED_TOOL" "$PACKAGE_ROOT"
+TMPDIR="$PWD" tools/rng_finder/tests/legacy.sh bash -ec '
+  cargo build --release --locked --manifest-path batch/Cargo.toml \
+    --bin registered-population --bin validate-populated
+  python3 -B tests/check_registered_population.py "$1" "$2"
+' bash "$REGISTERED_TOOL" "$PACKAGE_ROOT"
 ```
 
 On a host matching the profile, run
@@ -841,19 +870,19 @@ the public scanner in verification mode when the legacy root is set.
 A successful identity check does not guarantee that a candidate fits the
 render budget or that generation can complete within the resource limits.
 
-To check the two desktop workers with the trusted package root described
-above, run the following from the repository root. This test uses a private
-temporary directory, a read-only checkout and an empty worker PATH.
+To replay the historical desktop comparisons with the trusted package root
+described above, run the following from the repository root. The test uses
+a read-only sandbox and an empty worker PATH.
 
 ```sh
-python3 -B tools/rng_finder/tests/check_registered_terrain_desktop.py \
-  "$REGISTERED_TOOL" "$PACKAGE_ROOT"
-python3 -B tools/rng_finder/tests/check_registered_terrain_desktop.py \
-  "$REGISTERED_TOOL" "$PACKAGE_ROOT" --mob
-python3 -B tools/rng_finder/tests/check_registered_terrain_desktop.py \
-  "$REGISTERED_TOOL" "$PACKAGE_ROOT" --slime-root "$LEGACY_ROOT"
-python3 -B tools/rng_finder/tests/check_registered_terrain_desktop.py \
-  "$REGISTERED_TOOL" "$PACKAGE_ROOT" --preflight-root "$LEGACY_ROOT"
+TMPDIR="$PWD" tools/rng_finder/tests/legacy.sh bash -ec '
+  cargo build --release --locked
+  cargo build --release --locked --manifest-path desktop/Cargo.toml
+  python3 -B tests/check_registered_terrain_desktop.py "$1" "$2"
+  python3 -B tests/check_registered_terrain_desktop.py "$1" "$2" --mob
+  python3 -B tests/check_registered_terrain_desktop.py "$1" "$2" --slime-root "$3"
+  python3 -B tests/check_registered_terrain_desktop.py "$1" "$2" --preflight-root "$3"
+' bash "$REGISTERED_TOOL" "$PACKAGE_ROOT" "$LEGACY_ROOT"
 ```
 
 The fourth command checks that a missing legacy root affects only Slime.
@@ -891,7 +920,7 @@ snapshot `path`, `targets`, a `schematic` path (64 MiB maximum), and fresh
 `plan` text containing the build anchor. Supply a fixture `binding` object
 and a `fingerprint` beginning with `fixture-`. The inspector returns the
 annotated `plan`, Base64 `artifact` and `receipt_verified: false` on stdout.
-See `tests/check_rust_populated_plan.py` for a complete request.
+See the historical `tests/check_rust_populated_plan.py` fixture for a complete request.
 
 To compare two P01 directories, send
 `{"format":"compare","reference":"before","candidate":"after"}`.
@@ -930,12 +959,13 @@ on stdout. This includes the producer profile and block positions. Keep
 the output private. Replay never starts Java, populates a runtime cache or
 authorizes a live profile.
 
-For a differential replay, build the release inspector and run
+For a differential replay against the current release inspector, run
+from `tools/rng_finder`.
 
 ```sh
 cargo build --release --locked --manifest-path batch/Cargo.toml --bin inspect-snapshot
 RNG_TEST_SNAPSHOT="$PWD/batch/target/release/inspect-snapshot" \
-  python3 -B tests/check_dynamic_replay.py "$RECORDED_RUNS"
+  tests/legacy.sh python3 -B tests/check_dynamic_replay.py "$RECORDED_RUNS"
 ```
 
 The test walks recorded captures sequentially. It compares full canonical
@@ -955,7 +985,7 @@ inspector with a local JDK and MCP runtime.
 
 ```sh
 RNG_TEST_SNAPSHOT="$PWD/batch/target/release/inspect-snapshot" \
-  python3 -B tests/check_dynamic_plan.py "$RECORDED_RUNS"
+  tests/legacy.sh python3 -B tests/check_dynamic_plan.py "$RECORDED_RUNS"
 ```
 
 The harness builds synthetic plans from the captured columns. It uses a
@@ -977,17 +1007,21 @@ A caller-supplied digest cannot establish producer approval. All diagnostic
 responses retain `receipt_verified: false`. No command writes a schematic or
 edits a world. Registered generation still requires its original validators.
 
-Run the differential checks after building. The compact fixture uses a
-test-only table and checks that production validation rejects it.
+To replay the historical differential checks, build the pinned inspector
+inside the runner. The compact fixture uses a test-only table and checks
+that production validation rejects it.
 
 ```sh
-python3 tests/check_rust_snapshot.py
-python3 tests/check_rust_population.py
-python3 tests/check_rust_receipt.py
-python3 tests/check_rust_populated_plan.py
-python3 tests/check_rust_compact.py
-python3 tests/check_rust_dynamic.py
-python3 tests/check_dynamic_binding.py
+tests/legacy.sh bash -ec '
+  cargo build --locked --manifest-path batch/Cargo.toml --bin inspect-snapshot
+  python3 -B tests/check_rust_snapshot.py
+  python3 -B tests/check_rust_population.py
+  python3 -B tests/check_rust_receipt.py
+  python3 -B tests/check_rust_populated_plan.py
+  python3 -B tests/check_rust_compact.py
+  python3 -B tests/check_rust_dynamic.py
+  python3 -B tests/check_dynamic_binding.py
+'
 ```
 
 For a read-only check of an existing populated export, build both tools and
@@ -1005,9 +1039,16 @@ report. A successful check establishes consistency with the registered
 inputs. It does not authenticate a plan supplied by a third party or prove
 that cleanup is safe. The command does not write files or launch Python.
 
-For a read-only comparison with an installed static capture, run
-`python3 -B tests/check_registered_reference.py "$REGISTERED_TOOL_DIR"`
-from the development tool directory. The harness compares Rust against
+For a read-only comparison with an installed static capture, build the
+current inspector with the preceding Cargo command and run this from the
+development tool directory.
+
+```sh
+RNG_TEST_SNAPSHOT="$PWD/batch/target/debug/inspect-snapshot" \
+  tests/legacy.sh python3 -B tests/check_registered_reference.py "$REGISTERED_TOOL_DIR"
+```
+
+The harness compares Rust against
 the independent Python snapshot decoder at three heights. It checks that
 the wrong seed, duplicate columns, an invalid height and an uncovered
 column all fail. It also creates a temporary static-only fixture using
@@ -1015,14 +1056,16 @@ links to the registered decoder files. Rust validates a Python-rendered
 Gold plan with an empty height range and rejects a changed seed, portal
 height or artifact. This test does not exercise a dynamic producer.
 
-To test static preparation and desktop export from the development checkout, run
+To compare static preparation and desktop export with the current Rust
+drivers, run
 
 ```sh
 cargo build --locked --manifest-path batch/Cargo.toml --example static-prepare-check
 cargo build --locked --manifest-path desktop/Cargo.toml --example static-export-check
-python3 -B tests/check_registered_reference.py "$REGISTERED_TOOL_DIR" \
-  --prepare-worker batch/target/debug/examples/static-prepare-check \
-  --export-worker desktop/target/debug/examples/static-export-check
+RNG_TEST_SNAPSHOT="$PWD/batch/target/debug/inspect-snapshot" \
+  tests/legacy.sh python3 -B tests/check_registered_reference.py "$REGISTERED_TOOL_DIR" \
+  --prepare-worker "$PWD/batch/target/debug/examples/static-prepare-check" \
+  --export-worker "$PWD/desktop/target/debug/examples/static-export-check"
 ```
 
 The drivers use a temporary static-only profile and disposable output folders.
@@ -1030,10 +1073,13 @@ The harness checks Iron over one full column and Gold at exclusive heights
 0 and 96. Preparation may require the local JDK and MCP palette. Export
 uses an empty executable search path. The production desktop takes its tool directory from the build.
 
-For an installed Linux dynamic profile, run
-`python3 -B tests/check_registered_dynamic.py "$REGISTERED_TOOL_DIR"`.
-This compares independent profile selection and a synthetic request
-without importing code from the registered directory or starting Java.
+For an installed Linux dynamic profile, use the current debug inspector
+to compare independent profile selection and a synthetic request.
+
+```sh
+RNG_TEST_SNAPSHOT="$PWD/batch/target/debug/inspect-snapshot" \
+  tests/legacy.sh python3 -B tests/check_registered_dynamic.py "$REGISTERED_TOOL_DIR"
+```
 
 ### Linux process and memory checks
 
@@ -1061,9 +1107,8 @@ that pins Python files still requires those exact files as identity evidence.
 
 The desktop launches its own executable with `--export-worker` for ordinary
 Mob, Fortune, Iron and Gold file pairs. No separate worker build is required.
-In a reference build, set `RNG_PYTHON_EXPORT=1` and restart to use Python for these exports.
 Populated cleanup and Witch snapshots always use their specialized validators.
-Both routes check the original hashes for conventional candidates.
+The worker checks the original hashes for conventional candidates.
 The embedded worker rejects a required populated report if its marker is
 missing or its binding is stale. For a sealed static reference alone, Rust
 reconstructs the inventory from the snapshot and checks the projected
@@ -1073,13 +1118,14 @@ The standalone export helper rejects
 populated reports. The worker tests exercise rollback after a simulated
 post-copy identity change.
 
-For standalone worker tests and a comparison with the embedded worker, run
+To run the current Rust worker tests and compare the current debug desktop
+with the historical export fixtures, run
 
 ```sh
-cargo build --locked --manifest-path tools/rng_finder/worker/Cargo.toml
-EXPORT_METRICS=1 python3 tools/rng_finder/tests/check_export_worker.py
-cargo test --locked --manifest-path tools/rng_finder/desktop/Cargo.toml
-RNG_TEST_DESKTOP="$PWD/tools/rng_finder/desktop/target/debug/rng-finder-desktop" python3 tools/rng_finder/tests/check_export_worker.py
+cargo test --locked --manifest-path tools/rng_finder/worker/Cargo.toml
+cargo build --locked --manifest-path tools/rng_finder/desktop/Cargo.toml
+RNG_TEST_DESKTOP="$PWD/tools/rng_finder/desktop/target/debug/rng-finder-desktop" \
+  tools/rng_finder/tests/legacy.sh python3 -B tests/check_export_worker.py
 ```
 
 `RNG_EXPORT_WORKER` optionally selects an absolute path to a standalone
@@ -1097,7 +1143,7 @@ The Rust executable accepts a single JSON line with `action` set to `export`,
 both filenames to lowercase SHA-256 digests. The search worker hashes the
 original bytes at preparation. The desktop retains the digests with the
 selected candidate and rechecks export eligibility after folder selection.
-Missing hashes or a failed Rust export stop the request without a Python retry.
+Missing hashes or a failed Rust export stop the request.
 
 The first local comparison had zero fixture mismatches. Sample fresh-process
 times for the tiny litematic and schematic pairs were 81.60 and 79.31 ms

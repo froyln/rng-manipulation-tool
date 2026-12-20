@@ -20,7 +20,7 @@ The existing Command detector is shared across modes while preserving each loadi
 
 Eight prepared Mob roof trials include actual first-position matches for all six species, saved daylight/light-zero and height-bound checks. Witch sampler states matched 1708/1710, with two transition mismatches retained. A no-input control was comparable to intervention; this does not establish a production boost. Bottom slabs are opaque and reject roof-top spawning in native method probes. Survival construction, other view distances and long-term yields remain open.
 
-The original Rust frontend used a headless Python backend. The standalone desktop now runs embedded Rust workers. See [worker verification and rollback](../tools/rng_finder/README.md). The following results describe the original migration. Release build, 19 RNG tests, four desktop tests, six worker checks and 12 affected regression scripts passed in the research workspace. All four modes completed actual terrain-scanned searches; a native-dialog Gold export matched the independent headless result’s full block/entity NBT. UI validation does not establish new gameplay evidence. See [desktop migration checks and limitations](interface/IMPLEMENTATION.md).
+The original Rust frontend used a headless Python backend. The standalone desktop now runs embedded Rust workers. See [standalone worker verification](../tools/rng_finder/README.md#standalone-verification). The following results describe the original migration. Release build, 19 RNG tests, four desktop tests, six worker checks and 12 affected regression scripts passed in the research workspace. All four modes completed actual terrain-scanned searches; a native-dialog Gold export matched the independent headless result’s full block/entity NBT. UI validation does not establish new gameplay evidence. See [desktop migration checks and limitations](interface/IMPLEMENTATION.md).
 
 ## Offline population parity
 
@@ -68,7 +68,7 @@ after excluding file hashes, decoded schematic data and plan bytes. Each
 worker's own file hashes were verified. Export and arithmetic matched on
 events and file bytes. No case was skipped.
 
-The [search fixtures](../tools/rng_finder/tests/check_rust_search.py) use
+The historical `tests/check_rust_search.py` fixtures use
 view 10 and radius 0 except the second Fortune case, which uses radius 1
 and skips the initial candidate. Both Fortune runs use seed 12345, center
 (0, −1280), diamond, level 3, target 4 and zero advances.
@@ -182,8 +182,9 @@ requires the same number of processes.
 
 ### Rust population cleanup preview
 
-From `tools/rng_finder`, build the debug inspector as described in the README
-and run `python3 tests/check_rust_populated_plan.py`. Four fixture tests cover
+The historical cleanup preview suite runs the pinned debug inspector.
+[Offline population inspection](../tools/rng_finder/README.md#offline-population-inspection).
+Four fixture tests cover
 negative coordinates, connected fluids, protected cells, an empty height
 range, invalid requests and reuse of annotated plans. The comparison checks
 decoded Litematic NBT and verifies each artifact digest before normalizing

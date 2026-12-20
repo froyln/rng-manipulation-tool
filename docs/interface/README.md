@@ -1,6 +1,6 @@
 # World RNG Finder interface design
 
-Design specification, 2026-11-12. The Iced frontend is now implemented; see [implementation and verification](IMPLEMENTATION.md). The Rust desktop is now the only GUI. Screens use illustrative inputs and empty results; they do not report a calculated candidate.
+Historical design specification from 2026-11-12. The screens use illustrative inputs and empty results. See [implementation and verification](IMPLEMENTATION.md) and the [current runtime requirements](../../README.md#requirements).
 
 ## Direction and visual system
 
@@ -80,7 +80,7 @@ Saved-world selection is read-only and Gold-only. Show full path on demand, dete
 | Exporting | Disable duplicate exports; show stage and keep window responsive. Cancelled file dialog leaves candidate intact. Report write errors without discarding candidate. |
 | Exported | Show actual output paths and “Saved schematic and plan.” Only report success after both writes complete. Preserve the current exclusive-create behavior: never overwrite existing outputs; ask the user to choose another folder. Roll back files created by a partially failed export. |
 
-The current `subprocess.run` worker has no cancellation protocol. Cancel is a required implementation task, not an existing capability: termination must cover Rust, Python and Java descendants and temporary files. The Rust UI must receive structured fields for coordinates, requirements, evidence and progress; do not parse rendered labels as an API. Keep raw plan text for review/export.
+The worker at the time of this brief used `subprocess.run`. The migration required cancellation to cover Rust, Python and Java descendants and temporary files. The Rust UI must receive structured fields for coordinates, requirements, evidence and progress; do not parse rendered labels as an API. Keep raw plan text for review/export.
 
 ## Results and accessibility
 
@@ -94,7 +94,7 @@ Tab sequence: mode selector → shared fields → visible mode fields → Advanc
 
 Reviewed against the requested brief: all four modes and legacy trace options accounted for; shared inputs remove duplication; advanced fields retain exact backend meaning; results prioritize placement and construction. Removed decorative map/rate ideas because no reliable data currently supports them. Applied the subject-specific palette/type/layout and review principles from the reviewed [frontend-design guidance](https://raw.githubusercontent.com/anthropics/skills/main/skills/frontend-design/SKILL.md), adapted to desktop rather than web hero layouts.
 
-Implementation references: `tools/rng_finder/backend.py`, `desktop_worker.py` and `desktop/src/{main,worker,focus}.rs`. [Validation limits](../VALIDATION.md) distinguish inspected algorithms, prepared-world evidence and unverified survival/rate claims.
+The original migration used `backend.py` and `desktop_worker.py` alongside the Iced frontend. See the [historical test runner](../../tools/rng_finder/README.md#historical-checks-and-reference-preparation) for the pinned workers. [Validation limits](../VALIDATION.md) distinguish inspected algorithms, prepared-world evidence and unverified survival/rate claims.
 
 Migration acceptance checklist (implementation results are recorded separately):
 

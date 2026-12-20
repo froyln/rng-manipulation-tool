@@ -3,9 +3,6 @@ name = "rng-finder"
 version = "0.1.0"
 edition = "2021"
 
-[features]
-python-reference = []
-
 [dependencies]
 rng-world = { path = "world" }
 flate2 = "1"

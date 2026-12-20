@@ -20,7 +20,7 @@ files=(README.md THIRD_PARTY.md docs/VALIDATION.md docs/WATER_TRANSPORT.md docs/
     "$tool"/examples/{advanced_pass,mwr_arithmetic,quad_pass,quad_schedule}.rs
     "$tool"/examples/{advanced-witch-form,advanced-witch-general-positive-form,advanced-witch,arithmetic,example-positive-search,example-request,ref02-native-profile,strict-runtime}.json
     "$tool"/tests/{mob-output-native,slime-chunks}.tsv
-    "$tool"/tests/{nether_cli_removed,worker_pipe,world_seed_cli}.rs "$tool"/desktop/tests/embedded_export.rs "$tool"/batch/tests/validate_populated.rs
+    "$tool"/tests/{nether_cli_removed,worker_pipe,world_seed_cli}.rs "$tool"/desktop/tests/{embedded_export,validation}.rs "$tool"/tests/fixtures/workers_v1/validation.json "$tool"/batch/tests/validate_populated.rs
     "$tool"/src/**/*.rs)
 for crate in batch desktop java_runtime litematic terrain witch worker world; do
     files+=("$tool/$crate"/{Cargo.toml,Cargo.lock} "$tool/$crate"/src/**/*.rs)

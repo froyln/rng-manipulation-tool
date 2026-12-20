@@ -29,11 +29,8 @@ pub fn run() -> ExitCode {
         .as_object_mut()
         .unwrap()
         .extend(witch.as_object().unwrap().clone());
-    let mut overrides: Vec<_> = [
-        "RNG_PYTHON_BATCH",
+    let overrides: Vec<_> = [
         "RNG_PYTHON_ASSEMBLY",
-        "RNG_PYTHON_WORLD",
-        "RNG_PYTHON_WITCH",
         "THREADSTONE_GENERATED_PROFILE",
         "THREADSTONE_GENERATED_BINDING",
         "RNG_EXPORT_WORKER",
@@ -41,9 +38,6 @@ pub fn run() -> ExitCode {
     .into_iter()
     .filter(|key| env::var_os(key).is_some())
     .collect();
-    if env::var_os("RNG_PYTHON_EXPORT").as_deref() == Some("1".as_ref()) {
-        overrides.push("RNG_PYTHON_EXPORT");
-    }
     checks["Embedded workers"] = routing_status(
         rng_batch::requires_runtime_validator(&crate::worker::tool_dir()),
         &overrides,
@@ -92,7 +86,7 @@ mod tests {
         assert_eq!(routing_status(false, &[]), "ready (standalone routing)");
         for status in [
             routing_status(true, &[]),
-            routing_status(false, &["RNG_PYTHON_BATCH"]),
+            routing_status(false, &["RNG_EXPORT_WORKER"]),
         ] {
             assert!(status.as_str().unwrap().starts_with("unavailable:"));
         }

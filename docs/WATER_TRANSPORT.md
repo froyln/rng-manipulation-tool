@@ -8,6 +8,13 @@ Prepared vanilla1.12.2 test:1174new pigman UUIDs in101.17seconds after one Survi
 
 Environment: official1.12.2 vanilla jar SHA256fe1f9274e6dad9191bf6e6e8e36ee6ebc737f373603df0946aafcded0d53167e, Java8u512, AMD Ryzen52600,256–768MBheap, one Survival player, prepared Overworld seed7480186273489543341, view10, Hard, clear, normal20TPS target, RTS3/spawningtrue/defaultcramming24. This is prepared construction, not a new live Kisde/survival-built/long-duration or gold-yield result. Private raw logs/settings/UUIDaudits remain in the research workspace.
 
-Run `python3 tools/rng_finder/tests/check_portal_water.py` with the configured MCP runtime and built release binary to verify floor grades, fluid states, source row, open gates, containment/headroom, unchanged portal coordinates, route compatibility and native palette conversion.
+The historical water transport check verifies floor grades, fluid states, the source row, open gates, containment and headroom, portal coordinates, route compatibility and native palette conversion. With MCP configured, run it from the repository root.
+
+```sh
+tools/rng_finder/tests/legacy.sh bash -ec '
+  cargo build --release --locked
+  python3 -B tests/check_portal_water.py
+'
+```
 
 A final3/3load follow-up also passed:2266newUUIDs/81.06seconds,488matching saved survivors outside the portal chunk, no older survivor upstream, stable288watercells/4096portals and clean shutdown. These short prepared-world trials still require an emptied/connected receiving channel for continued operation.

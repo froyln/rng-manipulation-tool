@@ -22,7 +22,7 @@ pub fn validate_perimeter_file(path:&str,values:&BTreeMap<String,String>)->Resul
     check().ok_or(("arithmetic_request","Choose a perimeter search JSON with at most64 region/advance/height candidates (4MiB maximum).".into()))
 }
 
-/// Reject oversized schedules before even starting the Python worker.
+/// Reject oversized schedules before starting the worker.
 pub fn validate_size(values: &BTreeMap<String,String>) -> Result<(), (&'static str,String)> {
     let integer=|key: &'static str, high:u32| -> Result<u32,(&'static str,String)> {
         values.get(key).and_then(|v|v.parse::<u32>().ok()).filter(|n|*n<=high)

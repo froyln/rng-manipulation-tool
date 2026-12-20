@@ -39,9 +39,6 @@ pub fn configure(args: &[String]) -> Result<(), String> {
     let [tool, arithmetic, schedule, pass, advanced] = args else {
         return Err("Usage: --registered-witch TOOL_DIRECTORY ARITHMETIC_SHA256 SCHEDULE_SHA256 PASS_SHA256 ADVANCED_SHA256".into());
     };
-    if std::env::var_os("RNG_PYTHON_WITCH").is_some() {
-        return Err("Remove RNG_PYTHON_WITCH before selecting registered Witch workers.".into());
-    }
     let tool = PathBuf::from(tool)
         .canonicalize()
         .map_err(|e| e.to_string())?;

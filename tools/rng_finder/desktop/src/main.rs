@@ -740,7 +740,7 @@ impl App {
                             self.diagnostics
                         ));
                     }
-                    // A click can arrive after Python's final check but before its pipe closes.
+                    // A click can arrive after the worker's final check but before its pipe closes.
                     if self.active_batch && !was_cancelled && self.error.is_none() {
                         if let Some(id)=self.drafts[self.mode].pending_selection() {
                             return self.update(Message::SelectMob(id));
@@ -1509,9 +1509,7 @@ mod tests {
         app.drafts[0].result.as_mut().unwrap().expected_sha256 = hashes;
         // The unit-test harness replaces main(). Test the production entry point
         // separately with the executable built by Cargo's integration tests.
-        if std::env::var_os("RNG_EXPORT_WORKER").is_none()
-            && std::env::var_os("RNG_PYTHON_EXPORT").as_deref() != Some("1".as_ref())
-        {
+        if std::env::var_os("RNG_EXPORT_WORKER").is_none() {
             let request = json!({"action":"export", "expected_sha256": {}});
             let command = worker::worker_command(&worker::tool_dir(), &request).unwrap();
             assert_eq!(command.get_program(), std::env::current_exe().unwrap().as_os_str());
